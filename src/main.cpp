@@ -28,6 +28,11 @@ void onProgramChange(byte channel, byte program)
     midiConsole.onProgramChange(channel, program);
 }
 
+void onSystemExclusive(byte* data, unsigned size)
+{
+    midiConsole.onSystemExclusive(data, size);
+}
+
 void onBleConnected()
 {
     Serial.println("[BLE] MIDI central connected.");
@@ -52,6 +57,7 @@ void setup()
 
     MIDI.setHandleControlChange(onControlChange);
     MIDI.setHandleProgramChange(onProgramChange);
+    MIDI.setHandleSystemExclusive(onSystemExclusive);
     MIDI.begin(MIDI_CHANNEL_OMNI);
     MIDI.turnThruOff();
 

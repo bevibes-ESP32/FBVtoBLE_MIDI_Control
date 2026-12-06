@@ -252,6 +252,83 @@ public:
         Serial.print("\033[0m");
     }
 
+    void onSystemExclusive(const uint8_t* data, unsigned size)
+    {
+        if (data == nullptr || size < 12)
+        {
+            Serial.print("\033[31m");
+            Serial.print("[Rx]");
+            Serial.print(" SYSEX RAW");
+            if (data != nullptr)
+            {
+                for (unsigned i = 0; i < size; i++)
+                {
+                    Serial.printf(" %02X", data[i]);
+                }
+            }
+            Serial.print("\n");
+            Serial.print("\033[0m");
+            return;
+        }
+
+        unsigned payload = size;
+        for (unsigned i = 0; i + 8 < size; i++)
+        {
+            if (data[i] == 0x7D &&
+                memcmp(&data[i + 1], "TONEXP", 6) == 0 &&
+                data[i + 7] == 0x01)
+            {
+                payload = i + 8;
+                break;
+            }
+        }
+        if (payload == size)
+        {
+            Serial.print("\033[31m");
+            Serial.print("[Rx]");
+            Serial.print(" SYSEX RAW");
+            for (unsigned i = 0; i < size; i++)
+            {
+                Serial.printf(" %02X", data[i]);
+            }
+            Serial.print("\n");
+            Serial.print("\033[0m");
+            return;
+        }
+        if (payload + 3 > size)
+        {
+            return;
+        }
+        uint32_t preset_index = data[payload] | ((uint32_t)data[payload + 1] << 7);
+        uint8_t name_length = data[payload + 2];
+        if (name_length > 32)
+        {
+            name_length = 32;
+        }
+        payload += 3;
+        if (payload + name_length + 6 > size)
+        {
+            return;
+        }
+
+        char preset_name[33];
+        memcpy(preset_name, &data[payload], name_length);
+        preset_name[name_length] = '\0';
+        payload += name_length;
+
+        uint8_t red = (uint8_t)((data[payload] << 7) | data[payload + 1]);
+        payload += 2;
+        uint8_t green = (uint8_t)((data[payload] << 7) | data[payload + 1]);
+        payload += 2;
+        uint8_t blue = (uint8_t)((data[payload] << 7) | data[payload + 1]);
+
+        Serial.print("\033[31m");
+        Serial.print("[Rx]");
+        Serial.printf(" SYSEX PRESET \"%s\" index=%u RGB #%02X%02X%02X\n",
+                      preset_name, (unsigned)preset_index, red, green, blue);
+        Serial.print("\033[0m");
+    }
+
 private:
     void finishLine()
     {
