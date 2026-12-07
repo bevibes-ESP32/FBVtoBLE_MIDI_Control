@@ -1,115 +1,115 @@
-# FBV Shortboard MkI — Documentation du protocole RS-485
+# FBV Shortboard MkI — RS-485 Protocol Documentation
 
-> Documentation technique communautaire issue de travaux de rétro-ingénierie réalisés dans les projets `open_fbv`, `FBV3Bridge` et `fbv2kpa`. Cette documentation décrit la communication avec un **Line 6 FBV Shortboard MkI** depuis un microcontrôleur tel qu’un ESP32, Arduino ou STM32.
+> Community technical documentation based on reverse-engineering work performed in the `open_fbv`, `FBV3Bridge`, and `fbv2kpa` projects. This document describes communication with a **Line 6 FBV Shortboard MkI** from a microcontroller such as an ESP32, Arduino, or STM32.
 
 > [!WARNING]
-> Line 6 n’a jamais publié de spécification officielle du protocole FBV. Certains octets de commande (`CMD`) ou identifiants (`ID`) peuvent varier selon la révision matérielle ou logicielle du pédalier. Une validation sur votre propre matériel est donc nécessaire.
+> Line 6 has never published an official specification for the FBV protocol. Some command bytes (`CMD`) or identifiers (`ID`) may vary depending on the pedalboard’s hardware or software revision. Validation with the actual equipment is therefore required.
 
 ---
 
-## Sommaire
+## Table of Contents
 
-1. [Couche physique et liaison série](#1-couche-physique-et-liaison-série)
-2. [Format général des trames](#2-format-général-des-trames)
-3. [Adresses et identifiants](#3-adresses-et-identifiants)
-4. [Trames hexadécimales](#4-trames-hexadécimales)
-5. [Exemple d’envoi LCD en C++](#5-exemple-denvoi-lcd-en-c)
-6. [Projets open source de référence](#6-projets-open-source-de-référence)
+1. [Physical layer and serial link](#1-physical-layer-and-serial-link)
+2. [General frame format](#2-general-frame-format)
+3. [Addresses and identifiers](#3-addresses-and-identifiers)
+4. [Hexadecimal frames](#4-hexadecimal-frames)
+5. [C++ LCD transmission example](#5-c-lcd-transmission-example)
+6. [Open-source reference projects](#6-open-source-reference-projects)
 
 ---
 
-## 1. Couche physique et liaison série
+## 1. Physical layer and serial link
 
-| Élément | Configuration |
+| Item | Configuration |
 |---|---|
-| Protocole série | Asynchrone |
-| Débit | **31 250 bauds** |
+| Serial protocol | Asynchronous |
+| Baud rate | **31,250 baud** |
 | Format | `8N1` |
-| Bits de données | 8 |
-| Parité | Aucune |
-| Bits d’arrêt | 1 |
+| Data bits | 8 |
+| Parity | None |
+| Stop bits | 1 |
 | Bus | RS-485 half-duplex |
-| Connecteur | RJ45 |
-| Contrôle de direction | Activer le transceiver en émission uniquement |
+| Connector | RJ45 |
+| Direction control | Enable the transceiver for transmission only |
 
-### Câblage RJ45 — référence MkI
+### RJ45 wiring — MkI reference
 
-| Broche | Couleur | Fonction |
+| Pin | Color | Function |
 |---:|---|---|
-| 3 | Vert / Blanc | Ligne A — `D+` |
-| 6 | Vert | Ligne B — `D-` |
-| — | Masse | Masse commune |
-| — | Bleu / Bleu-Blanc | Alimentation |
-| — | Orange / Orange-Blanc | Alimentation |
+| 3 | Green / White | Line A — `D+` |
+| 6 | Green | Line B — `D-` |
+| — | Ground | Common ground |
+| — | Blue / Blue-White | Power |
+| — | Orange / Orange-White | Power |
 
-### Alimentation
+### Power
 
-- Tension d’alimentation : **7,5 à 9 V DC**
-- Utiliser les paires **Bleu / Bleu-Blanc** et **Orange / Orange-Blanc** selon le câblage de votre matériel.
+- Supply voltage: **7.5 to 9 V DC**
+- Use the **Blue / Blue-White** and **Orange / Orange-White** pairs according to the power wiring of your equipment.
 
 > [!NOTE]
-> Sur certains modèles MkI sensibles aux tensions du bus différentiel, la broche 3 peut devoir être laissée déconnectée.
+> On certain MkI units that are sensitive to differential-bus voltage levels, pin 3 may need to remain disconnected.
 
-### Masse
+### Ground
 
-Relier la masse du pédalier à la masse commune du transceiver RS-485 et du microcontrôleur.
+Connect the pedalboard ground to the common ground of the RS-485 transceiver and the microcontroller.
 
-### Contrôle du mode émission/réception
+### Transmission/reception mode control
 
 ```text
-Émission  : DE = HIGH
-Réception : DE = LOW
+Transmission: DE = HIGH
+Reception:    DE = LOW
 ```
 
-Lorsque le microcontrôleur transmet une trame :
+When the microcontroller transmits a frame:
 
-1. Mettre `DE / RE` à `HIGH`.
-2. Envoyer la trame complète.
-3. Repasser immédiatement `DE / RE` à `LOW`.
-4. Attendre les trames reçues depuis le pédalier.
+1. Set `DE / RE` to `HIGH`.
+2. Send the complete frame.
+3. Immediately set `DE / RE` back to `LOW`.
+4. Wait for frames received from the pedalboard.
 
-Exemple de transceiver compatible :
+Example compatible transceivers:
 
 - `MAX3485`
 - `MAX485`
-- Équivalent RS-485 half-duplex
+- Equivalent RS-485 half-duplex transceivers
 
 ---
 
-## 2. Format général des trames
+## 2. General frame format
 
-Toutes les trames suivent cette structure :
+Every frame follows this structure:
 
 ```text
 [F0] [LEN] [CMD] [DATA...]
 ```
 
-| Octet | Description |
+| Byte | Description |
 |---|---|
-| `0xF0` | Octet de début de trame |
-| `LEN` | Nombre d’octets suivant l’octet `LEN` |
-| `CMD` | Code de commande |
-| `DATA...` | Octets de données optionnels |
+| `0xF0` | Frame start byte |
+| `LEN` | Number of bytes following the `LEN` byte |
+| `CMD` | Command code |
+| `DATA...` | Optional data bytes |
 
-### Calcul de `LEN`
+### Calculating `LEN`
 
-`LEN` représente uniquement le nombre d’octets suivants :
+`LEN` contains only the number of following bytes:
 
 ```text
-LEN = 1 octet CMD + nombre d’octets DATA
+LEN = 1 CMD byte + number of DATA bytes
 ```
 
-### Exemple
+### Example
 
 ```text
 F0 05 08 20 31 32 33
 ```
 
-| Octet | Valeur | Signification |
+| Byte | Value | Meaning |
 |---|---:|---|
 | 0 | `F0` | Header |
-| 1 | `05` | 5 octets suivent |
-| 2 | `08` | Commande |
+| 1 | `05` | 5 bytes follow |
+| 2 | `08` | Command |
 | 3 | `20` | Offset |
 | 4 | `31` | ASCII `1` |
 | 5 | `32` | ASCII `2` |
@@ -117,131 +117,131 @@ F0 05 08 20 31 32 33
 
 ---
 
-## 3. Adresses et identifiants
+## 3. Addresses and identifiers
 
-| Élément | Direction | Identifiant / Adresse | Notes |
+| Element | Direction | Identifier / Address | Notes |
 |---|---|---|---|
-| Trois chiffres — banque/preset | MCU → FBV | `CMD = 0x08`<br>`Offset = 0x20` | 3 octets ASCII |
-| Ligne LCD | MCU → FBV | `CMD = 0x10` | 16 caractères ASCII |
-| LED | MCU → FBV | `CMD_LED` dépendant de la révision | ID de LED requis |
-| Switch | FBV → MCU | `0x01` avec exemple | Appui ou relâchement |
-| Pédale d’expression | FBV → MCU | `0x02` | Position comprise entre `0x00` et `0x7F` |
+| Three digits — bank/preset | MCU → FBV | `CMD = 0x08`<br>`Offset = 0x20` | 3 ASCII bytes |
+| LCD line | MCU → FBV | `CMD = 0x10` | 16 ASCII characters |
+| LED | MCU → FBV | `CMD_LED` depends on the revision | LED ID required |
+| Switch | FBV → MCU | Example: `0x01` | Press or release |
+| Expression pedal | FBV → MCU | `0x02` | Position between `0x00` and `0x7F` |
 
 ---
 
-## 4. Trames hexadécimales
+## 4. Hexadecimal frames
 
-### Affichage des trois chiffres : `123`
+### Displaying three digits: `123`
 
 ```text
 F0 05 08 20 31 32 33
 ```
 
-| Octets | Description |
+| Bytes | Description |
 |---|---|
-| `F0` | Début de trame |
-| `05` | Nombre d’octets suivants |
-| `08` | Commande d’affichage des chiffres |
-| `20` | Offset de la zone d’affichage |
-| `31 32 33` | Valeurs ASCII de `1`, `2`, `3` |
+| `F0` | Frame start |
+| `05` | Number of following bytes |
+| `08` | Digit-display command |
+| `20` | Display-zone offset |
+| `31 32 33` | ASCII values for `1`, `2`, `3` |
 
 ---
 
-### Affichage du texte LCD : `HELLO WORLD`
+### Displaying LCD text: `HELLO WORLD`
 
 ```text
 F0 0D 10 00 48 45 4C 4C 4F 20 57 4F 52 4C 44
 ```
 
-| Octets | Description |
+| Bytes | Description |
 |---|---|
-| `F0` | Début de trame |
-| `0D` | 13 octets suivent |
-| `10` | Commande texte LCD |
-| `00` | Offset de début de ligne |
-| `48 45 4C 4C 4F 20 57 4F 52 4C 44` | `HELLO WORLD` en ASCII |
+| `F0` | Frame start |
+| `0D` | 13 bytes follow |
+| `10` | LCD text command |
+| `00` | Start-of-line offset |
+| `48 45 4C 4C 4F 20 57 4F 52 4C 44` | `HELLO WORLD` in ASCII |
 
 ---
 
-### Effacement de la ligne LCD
+### Clearing the LCD line
 
-16 espaces permettent d’effacer une ligne complète :
+Sixteen spaces clear a complete line:
 
 ```text
 F0 12 10 00 20 20 20 20 20 20 20 20 20 20 20 20 20
 ```
 
-- `F0` : Header
-- `12` : 18 octets suivent
-- `10` : Commande texte LCD
-- `00` : Offset de début de ligne
-- `20 × 16` : Seize espaces ASCII
+- `F0`: Header
+- `12`: 18 bytes follow
+- `10`: LCD text command
+- `00`: Start-of-line offset
+- `20 × 16`: Sixteen ASCII spaces
 
 ---
 
-### Contrôle d’une LED
+### Controlling an LED
 
-#### Format générique
+#### Generic format
 
 ```text
-Allumer : F0 03 [CMD_LED] 01 01
-Éteindre: F0 03 [CMD_LED] 01 00
+Turn on:  F0 03 [CMD_LED] 01 01
+Turn off: F0 03 [CMD_LED] 01 00
 ```
 
-| Champ | Description |
+| Field | Description |
 |---|---|
-| `CMD_LED` | Code de commande propre à votre révision du pédalier |
-| `01` | Exemple d’ID de LED |
-| `01` | LED allumée |
-| `00` | LED éteinte |
+| `CMD_LED` | Command code specific to your pedalboard revision |
+| `01` | Example LED ID |
+| `01` | LED on |
+| `00` | LED off |
 
 > [!IMPORTANT]
-> Les valeurs `CMD_LED` et l’ID de LED doivent être déterminés pour la révision matérielle du Shortboard connecté.
+> The `CMD_LED` value and LED ID must be determined for the hardware revision of the Shortboard being used.
 
 ---
 
-### Événements provenant du pédalier
+### Events received from the pedalboard
 
-#### Switch appuyé
+#### Switch pressed
 
 ```text
 F0 03 01 01 01
 ```
 
-#### Switch relâché
+#### Switch released
 
 ```text
 F0 03 01 01 00
 ```
 
-| Champ | Signification |
+| Field | Meaning |
 |---|---|
-| `01 01 01` | Switch `0x01` appuyé |
-| `01 01 00` | Switch `0x01` relâché |
+| `01 01 01` | Switch `0x01` pressed |
+| `01 01 00` | Switch `0x01` released |
 
 ---
 
-### Position de pédale d’expression
+### Expression pedal position
 
-#### Position minimale — `0`
+#### Minimum position — `0`
 
 ```text
 F0 03 02 01 00
 ```
 
-#### Position intermédiaire — `64 / 0x40`
+#### Intermediate position — `64 / 0x40`
 
 ```text
 F0 03 02 01 40
 ```
 
-#### Position maximale — `127 / 0x7F`
+#### Maximum position — `127 / 0x7F`
 
 ```text
 F0 03 02 01 7F
 ```
 
-Plage complète :
+Complete range:
 
 ```text
 0x00 — 0x7F
@@ -250,7 +250,7 @@ Plage complète :
 
 ---
 
-## 5. Exemple d’envoi LCD en C++
+## 5. C++ LCD transmission example
 
 ```cpp
 #include <Arduino.h>
@@ -272,42 +272,42 @@ void fbvSendDigits(Stream& serial, const char digits[3])
 }
 ```
 
-### Utilisation
+### Usage
 
 ```cpp
 fbvSendDigits(Serial, "123");
 ```
 
-Cette fonction envoie la trame :
+This function sends the frame:
 
 ```text
 F0 05 08 20 31 32 33
 ```
 
-### Contraintes
+### Constraints
 
-- Le tableau doit contenir exactement trois caractères.
-- Les caractères doivent être dans la plage ASCII adaptée au pédalier.
-- Avant l’envoi, activer la sortie du transceiver RS-485.
-- Après l’envoi, repasser immédiatement en réception.
+- The array must contain exactly three characters.
+- The characters must be within the ASCII range supported by the pedalboard.
+- Before transmission, enable the RS-485 transceiver output.
+- Immediately after transmission, return the transceiver to reception mode.
 
 ---
 
-## 6. Projets open source de référence
+## 6. Open-source reference projects
 
-| Projet | Contenu |
+| Project | Description |
 |---|---|
-| [kempline/open_fbv](https://github.com/kempline/open_fbv) | Scripts Python, notamment `fbv_tester.py`, testé sur un Shortboard MkI |
-| [JanosGit/FBV3Bridge](https://github.com/JanosGit/FBV3Bridge) | Implémentation C++ des trames `0xF0`, de l’affichage LCD et des LEDs |
-| [rasmartins/fbv2kpa](https://github.com/rasmartins/fbv2kpa) | Câblage RJ45/RS-485 et gestion du protocole |
+| [kempline/open_fbv](https://github.com/kempline/open_fbv) | Python scripts, including `fbv_tester.py`, tested on a Shortboard MkI |
+| [JanosGit/FBV3Bridge](https://github.com/JanosGit/FBV3Bridge) | C++ implementation of `0xF0` frames, LCD display, and LEDs |
+| [rasmartins/fbv2kpa](https://github.com/rasmartins/fbv2kpa) | RJ45/RS-485 wiring and protocol handling |
 
 ---
 
-## Notes de sécurité
+## Safety notes
 
-- Vérifier la tension d’alimentation avant toute connexion.
-- Utiliser un transceiver RS-485 adapté.
-- Éviter les courts-circuits entre les broches du connecteur RJ45.
-- Démarrer les tests avec une vitesse de liaison basse pendant le développement logiciel.
-- Vérifier l’inversion des lignes A/B si aucune réponse n’est reçue.
-- Ne pas supposer que les commandes sont identiques entre les différentes révisions du matériel.
+- Verify the supply voltage before making any connection.
+- Use a suitable RS-485 transceiver.
+- Avoid short circuits between the pins of the RJ45 connector.
+- Start testing at a low baud rate during software development.
+- Check whether lines A/B are reversed if no response is received.
+- Do not assume that commands are identical across different hardware revisions.
