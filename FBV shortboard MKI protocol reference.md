@@ -36,11 +36,10 @@
 
 | Pin | Color | Function |
 |---:|---|---|
-| 3 | Green / White | Line A — `D+` |
-| 6 | Green | Line B — `D-` |
-| — | Ground | Common ground |
-| — | Blue / Blue-White | Power |
-| — | Orange / Orange-White | Power |
+| 3 / 7 | Green-White / Brown/ White | Line A — `D+` |
+| 6 / 8 | Green / Brown | Line B — `D-` |
+| 1 / 4 | Orange-White / Blue | Common ground |
+| 2 / 5 | Orange / Blue-White | Power 9V |
 
 ### Power
 
@@ -60,13 +59,6 @@ Connect the pedalboard ground to the common ground of the RS-485 transceiver and
 Transmission: DE = HIGH
 Reception:    DE = LOW
 ```
-
-When the microcontroller transmits a frame:
-
-1. Set `DE / RE` to `HIGH`.
-2. Send the complete frame.
-3. Immediately set `DE / RE` back to `LOW`.
-4. Wait for frames received from the pedalboard.
 
 Example compatible transceivers:
 
