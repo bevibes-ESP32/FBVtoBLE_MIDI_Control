@@ -28,61 +28,69 @@ help params
 
 # Todo List — FBV to BLE MIDI Control
 
-## 1. Déjà en place (BLE & Console MIDI)
-- [x] **Connexion BLE MIDI active avec TonexOneController**
-  - Déjà fonctionnel
-- [x] **Émission et réception de messages MIDI via la console**
-  - Déjà fonctionnel
-- [ ] **Piloter la LED WS2812 sur GPIO 48 avec plafonnement de luminosité de base à 30%**
-  - Initialisation RMT / driver WS2812 et limitation de luminosité nominale à 30%
-- [ ] **Afficher l'état BLE sur la WS2812 (GPIO 48) : bleu clignotant en scan/connexion, bleu fixe à 30% une fois connecté**
-  - Transition automatique selon l'état du lien BLE
-- [ ] **Décoder le SysEx RGB du preset TONEX One pour colorer la WS2812 (GPIO 48) à 30%**
-  - Remplace le bleu fixe dès réception d'une couleur RGB valide du preset actif
-- [ ] **Déclencher un flash à 100% sur la WS2812 (GPIO 48) à chaque émission ou réception MIDI**
-  - Retour instantané sur la couleur nominale à 30% (bleu ou RGB preset) après le flash
+## 1. Already implemented (BLE & MIDI console)
+- [x] **Active BLE MIDI connection to TonexOneController**
+  - Working
+- [x] **Send and receive MIDI messages through the console**
+  - Working
+- [ ] **Drive the WS2812 LED on GPIO 48 with a default brightness limit of 30%**
+  - Initialize the RMT/WS2812 driver and limit nominal brightness to 30%
+- [ ] **Show BLE status on the WS2812 (GPIO 48): blinking blue while scanning/connecting, solid blue at 30% when connected**
+  - Automatically transition according to the BLE link state
+- [ ] **Decode the TONEX One preset RGB SysEx and use it to set the WS2812 color (GPIO 48) at 30%**
+  - Replace solid blue when a valid RGB color for the active preset is received
+- [ ] **Flash the WS2812 at 100% on every MIDI transmission or reception**
+  - Immediately return to the nominal color at 30% (blue or preset RGB) after the flash
 
-## 2. Couche Physique & Protocole RS-485 (FBV MkI)
-- [ ] **Initialiser l'UART et le driver RS-485 (direction TX/RX / DE-RE)**
-  - Configurer baudrate, parité/stop bits et pins ESP32-S3
-- [ ] **Implémenter la boucle de polling / lecture trames FBV Shortboard MkI**
-  - Décodage des footswitches (dont FX Loop, A/B/C/D...), pédale d'expression et pédale Wah
-- [ ] **Filtrer le rebond / bruit des capteurs analogiques (Expression & Wah)**
-  - Hystérésis / deadband pour éviter le jitter CC BLE
-- [ ] **Envoyer les commandes d'affichage / LEDs vers le FBV MkI**
-  - Piloter la LED FX Loop (éteinte, fixe, clignotante) et les LEDs/afficheur des autres contrôles
+## 2. FBV MkI physical layer and RS-485 protocol
+- [ ] **Initialize the UART and RS-485 driver (TX/RX direction and DE/RE)**
+  - Configure the baud rate, parity, stop bits, and ESP32-S3 pins
+- [ ] **Implement the FBV Shortboard MkI polling loop and frame reader**
+  - Decode the footswitches (including FX Loop, A/B/C/D, etc.), expression pedal, and Wah pedal
+- [ ] **Filter analog sensor bounce and noise (Expression and Wah)**
+  - Use hysteresis/deadband to prevent BLE CC jitter
+- [ ] **Send display and LED commands to the FBV MkI**
+  - Control the FX Loop LED (off, solid, blinking) and the LEDs/display for other controls
+- [ ] **Display BLE connection status on the FBV LCD**
+  - Show the current connection state and update it when the BLE link connects or disconnects
+- [ ] **Show the bank and preset number on the leading display digits**
+  - Display the bank number and the preset number within that bank
+- [ ] **Display the active preset name on the 16-character LCD**
+  - Scroll names longer than 16 characters; center names shorter than 16 characters
+- [ ] **Show the active performance mode on the FBV display**
+  - Display `Looper` in Looper mode and `Drummer` in Drummer mode
 
-## 3. Gestion MIDI & Routage Multi-Cibles
-- [ ] **Implémenter la machine à 3 modes sur le switch FX Loop (appui court = toggle Mode 1 ↔ Mode 2, appui long = Mode 3)**
-  - Démarrage en Mode 1 (FX Loop éteinte) ; gestion anti-rebond et seuil temporel d'appui long
-- [ ] **Gérer pour chaque switch et dans chaque mode : appui simple, appui long et appui + pédale d'expression**
-  - Détection d'état combiné switch + valeur/mouvement de la pédale d'expression sans conflit avec l'appui long
-- [ ] **Mode 1 (démarrage, LED FX Loop éteinte, Canal MIDI 1) : piloter TonexOneController**
-  - Routage des gestes switches (simple, long, + expression) et pédales vers le canal MIDI 1
-- [ ] **Mode 2 (LED FX Loop fixe, Canal MIDI 2) : piloter le looper (SooperLooper)**
-  - Routage des gestes switches (simple, long, + expression) et pédales vers le canal MIDI 2
-- [ ] **Mode 3 (LED FX Loop clignotante, Canal MIDI 10) : piloter le drummer**
-  - Routage des gestes switches (simple, long, + expression) et pédales vers le canal MIDI 10
-- [ ] **Ajouter des courbes de réponse et plages min/max sur les pédales**
-  - Ex. : volume master sur Expression, filtre/mix/paramètre sur Wah selon le mode actif
+## 3. MIDI handling and multi-target routing
+- [ ] **Implement the three-mode state machine on the FX Loop switch (short press = toggle Mode 1 ↔ Mode 2, long press = Mode 3)**
+  - Start in Mode 1 (FX Loop LED off); implement debounce and a time threshold for long presses
+- [ ] **Handle single press, long press, and press + expression pedal for every switch in every mode**
+  - Detect combined switch and expression-pedal value/movement without conflicting with long-press detection
+- [ ] **Mode 1 (startup, FX Loop LED off, MIDI channel 1): control TonexOneController**
+  - Route switch gestures (single, long, + expression) and pedals to MIDI channel 1
+- [ ] **Mode 2 (FX Loop LED solid, MIDI channel 2): control the looper (SooperLooper)**
+  - Route switch gestures (single, long, + expression) and pedals to MIDI channel 2
+- [ ] **Mode 3 (FX Loop LED blinking, MIDI channel 10): control the drummer**
+  - Route switch gestures (single, long, + expression) and pedals to MIDI channel 10
+- [ ] **Add response curves and min/max ranges for the pedals**
+  - Example: master volume on Expression, filter/mix/parameter on Wah depending on the active mode
 
-## 4. Connectivité BLE MIDI (RPi4 & Multi-liens)
-- [ ] **Établir et gérer la connexion BLE MIDI avec le Raspberry Pi 4**
-  - Coexistence ou gestion multi-cibles avec le lien TonexOneController
-- [ ] **Gérer la reconnexion automatique et l'état de liaison BLE**
-  - Re-scan / reconnexion transparente si le RPi4 ou le JC3248W535 redémarre
-- [ ] **Limiter le débit des messages CC continus en BLE (throttling)**
-  - Éviter de saturer la file BLE lors des mouvements rapides de pédale
+## 4. BLE MIDI connectivity (Raspberry Pi 4 and multiple links)
+- [ ] **Establish and manage the BLE MIDI connection to the Raspberry Pi 4**
+  - Coexist with or manage multiple targets alongside the TonexOneController link
+- [ ] **Handle automatic reconnection and BLE link status**
+  - Resume scanning/reconnect transparently if the RPi4 or JC3248W535 restarts
+- [ ] **Throttle continuous BLE CC messages**
+  - Avoid overflowing the BLE queue during rapid pedal movement
 
-## 5. Modes de Jeu, Synchro & État (Feedback)
-- [ ] **Synchroniser l'état des LEDs du FBV avec les cibles**
-  - Refléter le preset actif du TONEX ou l'état Record/Overdub/Play de SooperLooper
-- [ ] **Diffuser le Tap Tempo / MIDI Clock vers tous les périphériques (canaux 1, 2 et 10)**
-  - Synchronisation globale du tempo pour le TONEX, le looper et le drummer
+## 5. Performance modes, synchronization, and feedback
+- [ ] **Synchronize FBV LED states with the targets**
+  - Reflect the active TONEX preset or the SooperLooper Record/Overdub/Play state
+- [ ] **Broadcast Tap Tempo/MIDI Clock to all devices (channels 1, 2, and 10)**
+  - Globally synchronize tempo for TONEX, the looper, and the drummer
 
-## 6. Fiabilité, Config & Maintenance
-- [ ] **Sauvegarder la configuration en mémoire non volatile (NVS / LittleFS)**
-  - Conserver mappings, courbes, canaux MIDI et paramètres de modes après coupure
-- [ ] **Ajouter logs série, watchdog et gestion d'erreurs RS-485 / BLE**
-  - Détection de perte de trame FBV ou coupure de lien sans blocage de la boucle
+## 6. Reliability, configuration, and maintenance
+- [ ] **Save configuration to non-volatile storage (NVS/LittleFS)**
+  - Preserve mappings, curves, MIDI channels, and mode settings across power cycles
+- [ ] **Add serial logging, a watchdog, and RS-485/BLE error handling**
+  - Detect lost FBV frames or a dropped link without blocking the main loop
 
