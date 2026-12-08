@@ -114,8 +114,10 @@ F0 05 08 20 31 32 33
 | Element | Direction | Identifier / Address | Notes |
 |---|---|---|---|
 | Three digits — bank/preset | MCU → FBV | `CMD = 0x08`<br>`Offset = 0x20` | 3 ASCII bytes |
-| LCD line | MCU → FBV | `CMD = 0x10` | 16 ASCII characters |
+| LCD line | MCU → FBV | `CMD = 0x10`<br>`Offset = 0x00`<br>`Text length = 0x10` | 16 ASCII characters |
 | LED | MCU → FBV | `CMD_LED` depends on the revision | LED ID required |
+| Reconfiguration request | FBV → MCU | `CMD = 0x90` | Observed by the community `open_fbv` implementation; reply with the initialization sequence |
+| Alive indication | FBV → MCU | `CMD = 0x80` | Observed by the community `open_fbv` implementation |
 | Switch | FBV → MCU | Example: `0x01` | Press or release |
 | Expression pedal | FBV → MCU | `0x02` | Position between `0x00` and `0x7F` |
 
@@ -142,16 +144,17 @@ F0 05 08 20 31 32 33
 ### Displaying LCD text: `HELLO WORLD`
 
 ```text
-F0 0D 10 00 48 45 4C 4C 4F 20 57 4F 52 4C 44
+F0 13 10 00 10 20 20 48 45 4C 4C 4F 20 57 4F 52 4C 44 20 20 20
 ```
 
 | Bytes | Description |
 |---|---|
 | `F0` | Frame start |
-| `0D` | 13 bytes follow |
+| `13` | 19 bytes follow |
 | `10` | LCD text command |
 | `00` | Start-of-line offset |
-| `48 45 4C 4C 4F 20 57 4F 52 4C 44` | `HELLO WORLD` in ASCII |
+| `10` | Number of text bytes that follow (16) |
+| `20 20 ...` | Exactly 16 ASCII characters; this example centers `HELLO WORLD` |
 
 ---
 
@@ -160,13 +163,14 @@ F0 0D 10 00 48 45 4C 4C 4F 20 57 4F 52 4C 44
 Sixteen spaces clear a complete line:
 
 ```text
-F0 12 10 00 20 20 20 20 20 20 20 20 20 20 20 20 20
+F0 13 10 00 10 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20
 ```
 
 - `F0`: Header
-- `12`: 18 bytes follow
+- `13`: 19 bytes follow
 - `10`: LCD text command
 - `00`: Start-of-line offset
+- `10`: Sixteen text bytes follow
 - `20 × 16`: Sixteen ASCII spaces
 
 ---
@@ -192,7 +196,59 @@ Turn off: F0 03 [CMD_LED] 01 00
 
 ---
 
+### FBVtoBLE_MIDI_Control initialization and refresh
+
+The firmware uses this reverse-engineered initialization sequence at startup,
+after BLE connection/reconnection, or when it receives a reconfiguration
+request (`F0 01 90`):
+
+```text
+F0 01 40
+F0 03 31 02 40
+F0 01 41
+F0 02 01 00
+F0 02 01 01
+```
+
+The meanings of the start/end identifiers and keepalive commands are not
+officially specified. After initialization, the firmware retransmits the
+cached three-digit preset location and the current 16-character LCD contents.
+The `FBVREFRESH` serial-console command requests the same operation manually.
+
+To reduce half-duplex collisions, queued display writes wait for 10 ms without
+received bus traffic. The firmware observes RX activity for two seconds after
+a refresh and retries that refresh once if no bytes were received. This is an
+activity-based retry, not a confirmed acknowledgement that the LCD accepted
+the text. A first `0x80` Alive indication during a refresh can also queue the
+cached display; repeated Alive frames do not cause repeated refreshes. The
+protocol does not guarantee an Alive frame or a periodic heartbeat.
+
+---
+
 ### Events received from the pedalboard
+
+#### Reconfiguration request
+
+The community `open_fbv` implementation treats this frame as a request for the
+host to repeat its initialization sequence:
+
+```text
+F0 01 90
+```
+
+This behavior is based on reverse engineering and is not an official Line 6
+protocol specification.
+
+#### Alive indication
+
+The community `open_fbv` implementation recognizes this command as an FBV
+alive indication:
+
+```text
+F0 01 80
+```
+
+Its timing and periodicity are not guaranteed by an official specification.
 
 #### Switch pressed
 
@@ -262,12 +318,31 @@ void fbvSendDigits(Stream& serial, const char digits[3])
 
     serial.write(frame, sizeof(frame));
 }
+
+void fbvSendLcdText(Stream& serial, const char* text)
+{
+    uint8_t frame[21] = {0xF0, 0x13, 0x10, 0x00, 0x10};
+    memset(&frame[5], ' ', 16);
+
+    const size_t length = strlen(text);
+    if (length <= 16)
+    {
+        const size_t offset = (16 - length) / 2;
+        memcpy(&frame[5 + offset], text, length);
+    }
+    else
+    {
+        memcpy(&frame[5], text, 16);
+    }
+    serial.write(frame, sizeof(frame));
+}
 ```
 
 ### Usage
 
 ```cpp
 fbvSendDigits(Serial, "123");
+fbvSendLcdText(Serial, "HELLO WORLD");
 ```
 
 This function sends the frame:
@@ -275,6 +350,9 @@ This function sends the frame:
 ```text
 F0 05 08 20 31 32 33
 ```
+
+`fbvSendLcdText` sends a 21-byte LCD frame: `F0 13 10 00 10` followed by
+exactly 16 text bytes. The `0x10` byte after the offset is the LCD text length.
 
 ### Constraints
 

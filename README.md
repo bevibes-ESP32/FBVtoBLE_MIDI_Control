@@ -7,6 +7,9 @@ The BLE MIDI peripheral is configured for up to four simultaneous connections an
 ## Serial console
 
 Open the PlatformIO monitor on the CH343 COM port at 115200 baud. Commands are processed only when Enter is pressed.
+Run `DISPLAYTEST` to test `.`, `/`, `_`, `:`, and `=` as separators on the
+three-digit display. Each pattern is shown for two seconds, then the current
+preset location is restored.
 
 ```text
 CC 12 15
@@ -21,10 +24,15 @@ preset 12
 preset slot 2
 bank +
 bank -
+FBVREFRESH
 help params
 ```
 
 `PC` values are zero-based; `preset` values are one-based and send Program Change. `preset slot 2` selects slot 2 in the currently selected bank through CC 105. `bank +`/`bank -` change banks. Short effect aliases accept `on`/`off`/`toggle` (for example `delay off` or `comp toggle`); `mod pre` and `mod post` select modulation position. Other parameter aliases use ToneXController units and are range-checked. `[Tx]` and `[Rx]` are colored by direction; effect messages also use distinct ANSI colors (delay orange, gate yellow, compressor violet, EQ green, modulation cyan, reverb blue). ANSI colors are intended for the PlatformIO serial monitor.
+
+Use `FBVREFRESH` to manually repeat the FBV initialization and restore the
+cached display. Automatic refresh and retry behavior is described in the FBV
+section below.
 
 ## WS2812 status LED
 
@@ -50,6 +58,56 @@ or SysEx), the LED briefly switches to 100% brightness for 60 ms. The flash
 uses the current preset RGB color; when no preset color is available, it uses
 blue. It then returns to the nominal 30% state.
 
+## FBV MkI RS-485 console
+
+UART1 communicates with the FBV Shortboard MkI at `31250 baud`, `8N1`:
+
+- TX: GPIO 17
+- RX: GPIO 18
+
+On startup and after each BLE connection/reconnection, the firmware sends the
+known MkI initialization frames and restores the cached preset digits and LCD
+text. Enter `FBVREFRESH` in the serial console to request this refresh manually
+(for example, after power-cycling the FBV while the controller remains on).
+The console reports when the frames are sent and counts RX bytes during the
+following two seconds. This is only an activity check: the protocol does not
+define a guaranteed acknowledgement. When the FBV requests reconfiguration
+with command `0x90`, the firmware sends the initialization frames and restores
+the cached display. A first FBV Alive frame (`0x80`) during a refresh can also
+queue the cached display; repeated Alive frames do not cause repeated refreshes.
+If no RX bytes arrive in the two-second observation window, the firmware retries
+that refresh once, which helps when both devices power on together. No extra
+periodic host keepalive is sent. Protocol status frames such as `F0 02 30 08`
+are consumed without console noise. The protocol does not guarantee a periodic
+FBV heartbeat, so an idle bus is not reported as a lost connection.
+
+The LCD shows `BLE SEARCHING` at startup, then `BLE CONNECTED` or
+`BLE DISCONNECTED` as the link changes. Two seconds after connecting it shows
+the centered `FBV Rocks!` greeting for three seconds. Afterward, a received
+preset SysEx displays its name centered when it fits, or scrolling across the
+16-character LCD (one character every 600 ms, with a ` * ` loop separator).
+LCD writes use the fixed 16-character payload framing used by the tested
+`open_fbv` implementation. Repeated reception of the same preset name
+retransmits the current LCD window without restarting the scroll. The
+RS-485 display updates are coalesced and sent from the main loop after 10 ms
+without received bus traffic, to reduce collisions on the half-duplex link.
+The first three display characters show `bank-patch` for five banks of four
+presets. Zero-based Program Change values 0..19 map from `1-1` through `5-4`;
+out-of-range values show `?-?`. Program Change is authoritative for the slot,
+because the preset metadata SysEx index can identify a preset independently
+from its selected slot.
+
+The `F0 [LEN] [CMD] [DATA...]` frame reader accumulates complete frames and
+restarts automatically after an invalid length or buffer overflow. Switch
+events use the MkI `0x81` command (with compatibility for legacy `0x01`)
+and expression/wah pedal events use `0x82` (with compatibility for legacy
+`0x02`).
+
+Decoded FBV events are printed with the magenta `[FBV]` console header. A
+pedal position is printed initially and when it changes by at least two
+counts, avoiding repeated identical readings. RS-485 link-loss detection
+requires a confirmed periodic heartbeat and is not currently enabled.
+
 # Todo List — FBV to BLE MIDI Control
 
 ## 1. Already implemented (BLE & MIDI console)
@@ -67,20 +125,22 @@ blue. It then returns to the nominal 30% state.
   - Implemented: 60 ms flash using the preset RGB at 100%, or blue by default, then return to 30%
 
 ## 2. FBV MkI physical layer and RS-485 protocol
-- [ ] **Initialize the UART and RS-485 driver (TX/RX direction and DE/RE)**
-  - Configure the baud rate, parity, stop bits, and ESP32-S3 pins
-- [ ] **Implement the FBV Shortboard MkI polling loop and frame reader**
-  - Decode the footswitches (including FX Loop, A/B/C/D, etc.), expression pedal, and Wah pedal
+- [x] **Initialize the UART and RS-485 driver (TX/RX direction and DE/RE)**
+  - UART1 configured at 31250 baud, 8N1, GPIO 17 TX / GPIO 18 RX
+- [x] **Implement the FBV Shortboard MkI polling loop and frame reader**
+  - Decodes switch (`0x81`/`0x01`) and pedal (`0x82`/`0x02`) frames in the pink `[FBV]` console format
 - [ ] **Filter analog sensor bounce and noise (Expression and Wah)**
   - Use hysteresis/deadband to prevent BLE CC jitter
 - [ ] **Send display and LED commands to the FBV MkI**
   - Control the FX Loop LED (off, solid, blinking) and the LEDs/display for other controls
-- [ ] **Display BLE connection status on the FBV LCD**
-  - Show the current connection state and update it when the BLE link connects or disconnects
-- [ ] **Show the bank and preset number on the leading display digits**
-  - Display the bank number and the preset number within that bank
-- [ ] **Display the active preset name on the 16-character LCD**
-  - Scroll names longer than 16 characters; center names shorter than 16 characters
+- [x] **Display BLE connection status on the FBV LCD**
+  - Show BLE searching/connected/disconnected; after connecting, show `FBV Rocks!` after 2 seconds for 3 seconds
+- [x] **Show the bank and preset number on the leading display digits**
+  - Display as `bank-patch` across five banks of four presets (for example, PC 0 is `1-1` and PC 19 is `5-4`)
+- [x] **Display the active preset name on the 16-character LCD**
+  - After the connection greeting, center names up to 16 characters and scroll longer names
+- [x] **Restore the FBV display after startup or reconfiguration**
+  - Respond to FBV command `0x90`, restore cached digits and LCD text, and retry once if no RX activity follows the refresh
 - [ ] **Show the active performance mode on the FBV display**
   - Display `Looper` in Looper mode and `Drummer` in Drummer mode
 

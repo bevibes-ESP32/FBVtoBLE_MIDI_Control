@@ -166,12 +166,17 @@ static const ControlSpec ControlSpecs[] =
 
 typedef void (*SendCc)(uint8_t channel, uint8_t cc, uint8_t value);
 typedef void (*SendPc)(uint8_t channel, uint8_t program);
+typedef void (*DisplayTest)();
+typedef void (*FbvRefresh)();
 
 class Console
 {
 public:
-    Console(SendCc sendCc, SendPc sendPc)
-        : sendCc_(sendCc), sendPc_(sendPc), lineLength_(0), discardingLine_(false), ignoreNextLf_(false)
+    Console(SendCc sendCc, SendPc sendPc, DisplayTest displayTest = nullptr,
+            FbvRefresh fbvRefresh = nullptr)
+        : sendCc_(sendCc), sendPc_(sendPc), displayTest_(displayTest),
+          fbvRefresh_(fbvRefresh), lineLength_(0), discardingLine_(false),
+          ignoreNextLf_(false)
     {
     }
 
@@ -749,6 +754,8 @@ private:
         Serial.println("  CC <0..127> <0..127>  send a ToneXController-mapped CC");
         Serial.println("  PC <0..127>           send a zero-based Program Change");
         Serial.println("  preset <1..128>       send a one-based preset number");
+        Serial.println("  displaytest           test FBV digit separators");
+        Serial.println("  fbvrefresh            reinitialize FBV and restore cached display");
         Serial.println("  preset slot <1..12>   select a slot in the current bank via CC105");
         Serial.println("  bank + | bank -       CC105 bank up/down");
         Serial.println("  slotbank + | slotbank -  A/B slot bank up/down");
@@ -823,6 +830,24 @@ private:
             else
             {
                 printHelp();
+            }
+            return;
+        }
+
+        if ((count == 1) && isCommand(tokens[0], "displaytest"))
+        {
+            if (displayTest_ != nullptr)
+            {
+                displayTest_();
+            }
+            return;
+        }
+
+        if ((count == 1) && isCommand(tokens[0], "fbvrefresh"))
+        {
+            if (fbvRefresh_ != nullptr)
+            {
+                fbvRefresh_();
             }
             return;
         }
@@ -968,6 +993,8 @@ private:
 
     SendCc sendCc_;
     SendPc sendPc_;
+    DisplayTest displayTest_;
+    FbvRefresh fbvRefresh_;
     char line_[96];
     size_t lineLength_;
     bool discardingLine_;
