@@ -26,6 +26,30 @@ help params
 
 `PC` values are zero-based; `preset` values are one-based and send Program Change. `preset slot 2` selects slot 2 in the currently selected bank through CC 105. `bank +`/`bank -` change banks. Short effect aliases accept `on`/`off`/`toggle` (for example `delay off` or `comp toggle`); `mod pre` and `mod post` select modulation position. Other parameter aliases use ToneXController units and are range-checked. `[Tx]` and `[Rx]` are colored by direction; effect messages also use distinct ANSI colors (delay orange, gate yellow, compressor violet, EQ green, modulation cyan, reverb blue). ANSI colors are intended for the PlatformIO serial monitor.
 
+## WS2812 status LED
+
+The on-board WS2812 LED is connected to GPIO 48. It is driven through the
+Adafruit NeoPixel library and uses a nominal brightness of `76/255`, which
+corresponds to approximately 30%.
+
+The LED indicates the BLE MIDI state as follows:
+
+- Blue blinking every 500 ms while disconnected or reconnecting.
+- Solid blue at 30% brightness after a BLE MIDI central connects.
+- The preset RGB color received through ToneXController SysEx replaces the
+  solid blue while connected.
+- No valid preset RGB received: blue remains the fallback color.
+
+The ToneX preset SysEx is identified by `F0 7D 54 4F 4E 45 58 50 01`
+(`TONEXP`, format 1). The implementation validates the name length and the
+six 7-bit RGB bytes, reconstructs each 8-bit RGB component, and stores the
+color for the LED.
+
+For every MIDI transmission or reception (Control Change, Program Change,
+or SysEx), the LED briefly switches to 100% brightness for 60 ms. The flash
+uses the current preset RGB color; when no preset color is available, it uses
+blue. It then returns to the nominal 30% state.
+
 # Todo List — FBV to BLE MIDI Control
 
 ## 1. Already implemented (BLE & MIDI console)
@@ -33,14 +57,14 @@ help params
   - Working
 - [x] **Send and receive MIDI messages through the console**
   - Working
-- [ ] **Drive the WS2812 LED on GPIO 48 with a default brightness limit of 30%**
+- [x] **Drive the WS2812 LED on GPIO 48 with a default brightness limit of 30%**
   - Initialize the RMT/WS2812 driver and limit nominal brightness to 30%
-- [ ] **Show BLE status on the WS2812 (GPIO 48): blinking blue while scanning/connecting, solid blue at 30% when connected**
+- [x] **Show BLE status on the WS2812 (GPIO 48): blinking blue while scanning/connecting, solid blue at 30% when connected**
   - Automatically transition according to the BLE link state
-- [ ] **Decode the TONEX One preset RGB SysEx and use it to set the WS2812 color (GPIO 48) at 30%**
-  - Replace solid blue when a valid RGB color for the active preset is received
-- [ ] **Flash the WS2812 at 100% on every MIDI transmission or reception**
-  - Immediately return to the nominal color at 30% (blue or preset RGB) after the flash
+- [x] **Decode the TONEX One preset RGB SysEx and use it to set the WS2812 color (GPIO 48) at 30%**
+  - Implemented: validates `TONEXP` preset SysEx and replaces solid blue with the active preset RGB
+- [x] **Flash the WS2812 at 100% on every MIDI transmission or reception**
+  - Implemented: 60 ms flash using the preset RGB at 100%, or blue by default, then return to 30%
 
 ## 2. FBV MkI physical layer and RS-485 protocol
 - [ ] **Initialize the UART and RS-485 driver (TX/RX direction and DE/RE)**
