@@ -129,8 +129,6 @@ requires a confirmed periodic heartbeat and is not currently enabled.
   - UART1 configured at 31250 baud, 8N1, GPIO 17 TX / GPIO 18 RX
 - [x] **Implement the FBV Shortboard MkI polling loop and frame reader**
   - Decodes switch (`0x81`/`0x01`) and pedal (`0x82`/`0x02`) frames in the pink `[FBV]` console format
-- [ ] **Filter analog sensor bounce and noise (Expression and Wah)**
-  - Use hysteresis/deadband to prevent BLE CC jitter
 - [ ] **Send display and LED commands to the FBV MkI**
   - Control the FX Loop LED (off, solid, blinking) and the LEDs/display for other controls
 - [x] **Display BLE connection status on the FBV LCD**
