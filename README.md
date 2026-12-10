@@ -105,15 +105,34 @@ enters Drummer. A short press in Drummer returns to ToneX; a long press there
 does nothing. The FX Loop LED is off in ToneX, solid in Looper, and blinks
 every 500 ms in Drummer.
 
-ToneX mode reflects sent or received MIDI CCs on the FBV LEDs: A-D show the
-active preset slot; Stomp 1 shows the compressor (CC 18), Stomp 2 the gate
-(CC 14), and the Delay, Modulation, Reverb, and Tremolo LEDs follow CC 2, 32,
-75, and the Tremolo type selection on CC 33. For example, sending or receiving
-CC 75 value 127 turns on Reverb; value 0 turns it off. Tap Tempo blinks at the
-latest tempo reported on CC 88, 99, or 100. The pedal 1 switch (event ID
-`0x43`) toggles Volume/Wah indication: green for Volume (default), red for
-Wah. Mode switching and these LED/display updates do not yet route the other
-FBV switches to SooperLooper or Drummer; those MIDI mappings remain in phase 3.
+### ToneX MIDI CC feedback
+
+In ToneX mode, both transmitted and received CCs update the matching FBV LED.
+Transmitted CCs update the local LED immediately; the firmware does not wait
+for a BLE echo. Values `0..63` are treated as off and `64..127` as on.
+
+| MIDI CC | FBV LED | Behavior |
+|---:|---|---|
+| 2 | Delay | On/off |
+| 14 | Stomp 2 | Noise gate on/off |
+| 18 | Stomp 1 | Compressor on/off |
+| 32 | Modulation | Modulation on/off |
+| 33 | Tremolo | On when modulation is active and type value is `1` |
+| 75 | Reverb | On/off |
+| 88, 99, 100 | Tap Tempo | Blinks at the reported tempo |
+| Program Change | A, B, C, D | Indicates the active slot in the bank |
+
+For example, enter these commands in the serial console to test Reverb:
+
+```text
+CC 75 127
+CC 75 0
+```
+
+The pedal 1 switch (event ID `0x43`) toggles Volume/Wah indication: green for
+Volume (default), red for Wah. Mode switching and these LED/display updates do
+not yet route the other FBV switches to SooperLooper or Drummer; those MIDI
+mappings remain in phase 3.
 
 The `F0 [LEN] [CMD] [DATA...]` frame reader accumulates complete frames and
 restarts automatically after an invalid length or buffer overflow. Switch
