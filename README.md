@@ -86,6 +86,8 @@ The LCD shows `BLE SEARCHING` at startup, then `BLE CONNECTED` or
 the centered `FBV Rocks!` greeting for three seconds. Afterward, a received
 preset SysEx displays its name centered when it fits, or scrolling across the
 16-character LCD (one character every 600 ms, with a ` * ` loop separator).
+In Looper and Drummer modes, the LCD shows `Looper` or `Drummer` after the
+connection greeting; ToneX mode retains the preset-name display.
 LCD writes use the fixed 16-character payload framing used by the tested
 `open_fbv` implementation. Repeated reception of the same preset name
 retransmits the current LCD window without restarting the scroll. The
@@ -96,6 +98,22 @@ presets. Zero-based Program Change values 0..19 map from `1-1` through `5-4`;
 out-of-range values show `?-?`. Program Change is authoritative for the slot,
 because the preset metadata SysEx index can identify a preset independently
 from its selected slot.
+
+The FX Loop switch changes the display/LED mode: a debounced short press
+alternates ToneX and Looper, while a press held for at least three seconds
+enters Drummer. A short press in Drummer returns to ToneX; a long press there
+does nothing. The FX Loop LED is off in ToneX, solid in Looper, and blinks
+every 500 ms in Drummer.
+
+ToneX mode reflects sent or received MIDI CCs on the FBV LEDs: A-D show the
+active preset slot; Stomp 1 shows the compressor (CC 18), Stomp 2 the gate
+(CC 14), and the Delay, Modulation, Reverb, and Tremolo LEDs follow CC 2, 32,
+75, and the Tremolo type selection on CC 33. For example, sending or receiving
+CC 75 value 127 turns on Reverb; value 0 turns it off. Tap Tempo blinks at the
+latest tempo reported on CC 88, 99, or 100. The pedal 1 switch (event ID
+`0x43`) toggles Volume/Wah indication: green for Volume (default), red for
+Wah. Mode switching and these LED/display updates do not yet route the other
+FBV switches to SooperLooper or Drummer; those MIDI mappings remain in phase 3.
 
 The `F0 [LEN] [CMD] [DATA...]` frame reader accumulates complete frames and
 restarts automatically after an invalid length or buffer overflow. Switch
@@ -129,8 +147,8 @@ requires a confirmed periodic heartbeat and is not currently enabled.
   - UART1 configured at 31250 baud, 8N1, GPIO 17 TX / GPIO 18 RX
 - [x] **Implement the FBV Shortboard MkI polling loop and frame reader**
   - Decodes switch (`0x81`/`0x01`) and pedal (`0x82`/`0x02`) frames in the pink `[FBV]` console format
-- [ ] **Send display and LED commands to the FBV MkI**
-  - Control the FX Loop LED (off, solid, blinking) and the LEDs/display for other controls
+- [x] **Send display and LED commands to the FBV MkI**
+  - Coalesce RS-485 LED writes; show the FX Loop mode, ToneX effect states, preset slot, tempo, and Volume/Wah selection
 - [x] **Display BLE connection status on the FBV LCD**
   - Show BLE searching/connected/disconnected; after connecting, show `FBV Rocks!` after 2 seconds for 3 seconds
 - [x] **Show the bank and preset number on the leading display digits**
@@ -139,12 +157,12 @@ requires a confirmed periodic heartbeat and is not currently enabled.
   - After the connection greeting, center names up to 16 characters and scroll longer names
 - [x] **Restore the FBV display after startup or reconfiguration**
   - Respond to FBV command `0x90`, restore cached digits and LCD text, and retry once if no RX activity follows the refresh
-- [ ] **Show the active performance mode on the FBV display**
-  - Display `Looper` in Looper mode and `Drummer` in Drummer mode
+- [x] **Show the active performance mode on the FBV display**
+  - Display `Looper` or `Drummer` after the BLE startup greeting; ToneX retains preset-name display
 
 ## 3. MIDI handling and multi-target routing
-- [ ] **Implement the three-mode state machine on the FX Loop switch (short press = toggle Mode 1 ↔ Mode 2, long press = Mode 3)**
-  - Start in Mode 1 (FX Loop LED off); implement debounce and a time threshold for long presses
+- [x] **Implement the three-mode state machine on the FX Loop switch**
+  - Start in ToneX; short press toggles ToneX/Looper, a 3-second hold enters Drummer, and a short press in Drummer returns to ToneX. The FX Loop LED indicates each mode.
 - [ ] **Handle single press, long press, and press + expression pedal for every switch in every mode**
   - Detect combined switch and expression-pedal value/movement without conflicting with long-press detection
 - [ ] **Mode 1 (startup, FX Loop LED off, MIDI channel 1): control TonexOneController**
@@ -166,7 +184,7 @@ requires a confirmed periodic heartbeat and is not currently enabled.
 
 ## 5. Performance modes, synchronization, and feedback
 - [ ] **Synchronize FBV LED states with the targets**
-  - Reflect the active TONEX preset or the SooperLooper Record/Overdub/Play state
+  - ToneX effect/preset feedback is implemented in phase 2; SooperLooper Record/Overdub/Play feedback remains
 - [ ] **Broadcast Tap Tempo/MIDI Clock to all devices (channels 1, 2, and 10)**
   - Globally synchronize tempo for TONEX, the looper, and the drummer
 

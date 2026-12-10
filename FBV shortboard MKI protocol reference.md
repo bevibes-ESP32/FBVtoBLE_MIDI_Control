@@ -115,7 +115,8 @@ F0 05 08 20 31 32 33
 |---|---|---|---|
 | Three digits — bank/preset | MCU → FBV | `CMD = 0x08`<br>`Offset = 0x20` | 3 ASCII bytes |
 | LCD line | MCU → FBV | `CMD = 0x10`<br>`Offset = 0x00`<br>`Text length = 0x10` | 16 ASCII characters |
-| LED | MCU → FBV | `CMD_LED` depends on the revision | LED ID required |
+| LED on/off | MCU → FBV | `CMD = 0x04` | LED ID and state (`0x00` off, `0x01` on) |
+| LED color | MCU → FBV | `CMD = 0x05` | LED ID and color code |
 | Reconfiguration request | FBV → MCU | `CMD = 0x90` | Observed by the community `open_fbv` implementation; reply with the initialization sequence |
 | Alive indication | FBV → MCU | `CMD = 0x80` | Observed by the community `open_fbv` implementation |
 | Switch | FBV → MCU | Example: `0x01` | Press or release |
@@ -177,22 +178,46 @@ F0 13 10 00 10 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20
 
 ### Controlling an LED
 
-#### Generic format
+#### On/off format
 
 ```text
-Turn on:  F0 03 [CMD_LED] 01 01
-Turn off: F0 03 [CMD_LED] 01 00
+Turn on:  F0 03 04 [LED_ID] 01
+Turn off: F0 03 04 [LED_ID] 00
 ```
 
 | Field | Description |
 |---|---|
-| `CMD_LED` | Command code specific to your pedalboard revision |
-| `01` | Example LED ID |
+| `04` | LED on/off command observed in the community `open_fbv` implementation |
+| `LED_ID` | Identifier of the LED |
 | `01` | LED on |
 | `00` | LED off |
 
 > [!IMPORTANT]
-> The `CMD_LED` value and LED ID must be determined for the hardware revision of the Shortboard being used.
+> This command and the IDs below are reverse-engineered, not an official Line 6
+> specification. Validate them with the hardware revision in use.
+
+#### IDs observed for the Shortboard MkI
+
+| LED | ID |
+|---|---:|
+| FX Loop | `0x02` |
+| Stomp 1 / 2 / 3 | `0x12` / `0x22` / `0x32` |
+| Channel A / B / C / D | `0x20` / `0x30` / `0x40` / `0x50` |
+| Reverb / Tremolo / Modulation / Delay | `0x21` / `0x31` / `0x41` / `0x51` |
+| Tap Tempo | `0x61` |
+| Pedal 1 Volume (green) / Wah (red) | `0x03` / `0x13` |
+| Pedal 2 green / red | `0x23` / `0x33` |
+
+Examples:
+
+```text
+F0 03 04 02 01    FX Loop LED on
+F0 03 04 02 00    FX Loop LED off
+F0 03 04 12 01    Stomp 1 LED on
+```
+
+The firmware serializes LED and display frames on the half-duplex RS-485 bus
+and sends queued updates after the receive-idle guard.
 
 ---
 

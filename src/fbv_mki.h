@@ -5,6 +5,35 @@
 
 class FbvMki
 {
+    enum Mode : uint8_t
+    {
+        MODE_TONEX,
+        MODE_LOOPER,
+        MODE_DRUMMER
+    };
+
+    enum LedId : uint8_t
+    {
+        LED_CHANNEL_A = 0x20,
+        LED_CHANNEL_B = 0x30,
+        LED_CHANNEL_C = 0x40,
+        LED_CHANNEL_D = 0x50,
+        LED_REVERB = 0x21,
+        LED_TREMOLO = 0x31,
+        LED_MODULATION = 0x41,
+        LED_DELAY = 0x51,
+        LED_TAP_TEMPO = 0x61,
+        LED_FX_LOOP = 0x02,
+        LED_STOMP_1 = 0x12,
+        LED_STOMP_2 = 0x22,
+        LED_STOMP_3 = 0x32,
+        LED_PEDAL_1_GREEN = 0x03,
+        LED_PEDAL_1_RED = 0x13
+    };
+
+    static const uint32_t FX_LOOP_LONG_PRESS_MS = 3000;
+    static const uint32_t SWITCH_DEBOUNCE_MS = 30;
+
 public:
     FbvMki()
         : frameLength_(0),
@@ -38,7 +67,31 @@ public:
           lastDisplayTxAtMs_(0),
           refreshReason_("startup"),
           refreshStartedAtMs_(0),
-          refreshRxBytes_(0)
+          refreshRxBytes_(0),
+          mode_(MODE_TONEX),
+          fxLoopRawPressed_(false),
+          fxLoopDebouncePending_(false),
+          fxLoopRawChangedAtMs_(0),
+          fxLoopPressed_(false),
+          fxLoopPressedAtMs_(0),
+          pedal1RawPressed_(false),
+          pedal1DebouncePending_(false),
+          pedal1RawChangedAtMs_(0),
+          pedal1Pressed_(false),
+          wahSelected_(false),
+          fxLoopLedOn_(false),
+          fxLoopLedUpdatedAtMs_(0),
+          compressorEnabled_(false),
+          gateEnabled_(false),
+          delayEnabled_(false),
+          modulationEnabled_(false),
+          reverbEnabled_(false),
+          modTypeKnown_(false),
+          modType_(0),
+          tempoKnown_(false),
+          tempoBpm_(120.0f),
+          tapTempoLedOn_(false),
+          tapTempoLedUpdatedAtMs_(0)
     {
         memset(frame_, 0, sizeof(frame_));
         presetName_[0] = '\0';
@@ -50,6 +103,7 @@ public:
         presetSeparatorProbeLocation_[2] = '1';
         memset(pendingPresetLocation_, 0, sizeof(pendingPresetLocation_));
         memset(pendingLcdText_, ' ', sizeof(pendingLcdText_));
+        memset(pendingLedStates_, 0xFF, sizeof(pendingLedStates_));
     }
 
     void begin()
@@ -58,6 +112,7 @@ public:
         Serial1.setRxBufferSize(128);
         refreshTxPending_ = true;
         sendLcdText("BLE SEARCHING");
+        queueModeLeds();
     }
 
     void poll()
@@ -113,6 +168,8 @@ public:
             }
         }
         updateLcd(now);
+        updateModeLeds(now);
+        updateDebouncedSwitches(now);
         serviceDisplayTx();
     }
 
@@ -129,6 +186,57 @@ public:
         scheduleRefresh("console command");
     }
 
+    void onToneXControlChange(uint8_t cc, uint8_t value)
+    {
+        if (mode_ != MODE_TONEX)
+        {
+            return;
+        }
+
+        switch (cc)
+        {
+        case 2:
+            delayEnabled_ = value >= 64;
+            queueLedState(LED_DELAY, delayEnabled_);
+            break;
+        case 14:
+            gateEnabled_ = value >= 64;
+            queueLedState(LED_STOMP_2, gateEnabled_);
+            break;
+        case 18:
+            compressorEnabled_ = value >= 64;
+            queueLedState(LED_STOMP_1, compressorEnabled_);
+            break;
+        case 32:
+            modulationEnabled_ = value >= 64;
+            queueLedState(LED_MODULATION, modulationEnabled_);
+            queueLedState(LED_TREMOLO,
+                          modulationEnabled_ && modTypeKnown_ && modType_ == 1);
+            break;
+        case 33:
+            modType_ = value;
+            modTypeKnown_ = true;
+            queueLedState(LED_TREMOLO,
+                          modulationEnabled_ && modType_ == 1);
+            break;
+        case 75:
+            reverbEnabled_ = value >= 64;
+            queueLedState(LED_REVERB, reverbEnabled_);
+            break;
+        case 88:
+            setTempoBpm(40.0f + (static_cast<float>(value) / 127.0f) * 200.0f);
+            break;
+        case 99:
+            setTempoBpm(value < 40 ? 40.0f : static_cast<float>(value));
+            break;
+        case 100:
+            setTempoBpm(static_cast<float>(value) + 100.0f);
+            break;
+        default:
+            break;
+        }
+    }
+
     void setPresetName(const char* name)
     {
         if (name == nullptr)
@@ -137,7 +245,7 @@ public:
         }
         if (presetNameValid_ && strcmp(presetName_, name) == 0)
         {
-            if (bleConnected_ && welcomePhase_ == 0)
+            if (mode_ == MODE_TONEX && bleConnected_ && welcomePhase_ == 0)
             {
                 renderPresetName();
             }
@@ -149,7 +257,7 @@ public:
         presetNameScrollIndex_ = 0;
         presetNameScrollMs_ = millis();
 
-        if (bleConnected_ && welcomePhase_ == 0)
+        if (mode_ == MODE_TONEX && bleConnected_ && welcomePhase_ == 0)
         {
             renderPresetName();
         }
@@ -169,6 +277,7 @@ public:
         presetLocation_[2] = patchChar;
         presetLocationKnown_ = bank >= 1 && bank <= 5 &&
                                patch >= 1 && patch <= 4;
+        updatePresetSlotLeds();
         if (presetSeparatorProbePhase_ == 0)
         {
             queuePresetLocation(presetLocation_);
@@ -230,7 +339,18 @@ private:
         else
         {
             welcomePhase_ = 0;
-            sendLcdText("BLE DISCONNECTED");
+            if (mode_ == MODE_LOOPER)
+            {
+                sendLcdText("Looper");
+            }
+            else if (mode_ == MODE_DRUMMER)
+            {
+                sendLcdText("Drummer");
+            }
+            else
+            {
+                sendLcdText("BLE DISCONNECTED");
+            }
         }
     }
 
@@ -261,6 +381,13 @@ private:
         portENTER_CRITICAL(&displayTxMux_);
         memcpy(pendingLcdText_, text, sizeof(pendingLcdText_));
         lcdTextTxPending_ = true;
+        portEXIT_CRITICAL(&displayTxMux_);
+    }
+
+    void queueLedState(uint8_t ledId, bool enabled)
+    {
+        portENTER_CRITICAL(&displayTxMux_);
+        pendingLedStates_[ledId] = enabled ? 1 : 0;
         portEXIT_CRITICAL(&displayTxMux_);
     }
 
@@ -295,8 +422,11 @@ private:
 
         char location[3];
         uint8_t text[16];
+        uint8_t ledId = 0;
+        bool ledEnabled = false;
         bool sendLocation = false;
         bool sendText = false;
+        bool sendLed = false;
         portENTER_CRITICAL(&displayTxMux_);
         if (presetLocationTxPending_)
         {
@@ -310,6 +440,20 @@ private:
             lcdTextTxPending_ = false;
             sendText = true;
         }
+        else
+        {
+            for (uint8_t candidate = 0; candidate < sizeof(pendingLedStates_); ++candidate)
+            {
+                if (pendingLedStates_[candidate] != 0xFF)
+                {
+                    ledId = candidate;
+                    ledEnabled = pendingLedStates_[candidate] != 0;
+                    pendingLedStates_[candidate] = 0xFF;
+                    sendLed = true;
+                    break;
+                }
+            }
+        }
         portEXIT_CRITICAL(&displayTxMux_);
 
         if (sendLocation)
@@ -319,6 +463,10 @@ private:
         else if (sendText)
         {
             writeLcdText(text);
+        }
+        else if (sendLed)
+        {
+            writeLedState(ledId, ledEnabled);
         }
         else
         {
@@ -346,22 +494,31 @@ private:
 
     void queueCurrentDisplay()
     {
+        queueModeLeds();
         queuePresetLocation(presetLocation_);
-        if (!bleConnectionKnown_)
+        if (bleConnected_ && welcomePhase_ == 1)
+        {
+            sendLcdText("BLE CONNECTED");
+        }
+        else if (bleConnected_ && welcomePhase_ == 2)
+        {
+            sendLcdText("FBV Rocks!");
+        }
+        else if (mode_ == MODE_LOOPER)
+        {
+            sendLcdText("Looper");
+        }
+        else if (mode_ == MODE_DRUMMER)
+        {
+            sendLcdText("Drummer");
+        }
+        else if (!bleConnectionKnown_)
         {
             sendLcdText("BLE SEARCHING");
         }
         else if (!bleConnected_)
         {
             sendLcdText("BLE DISCONNECTED");
-        }
-        else if (welcomePhase_ == 1)
-        {
-            sendLcdText("BLE CONNECTED");
-        }
-        else if (welcomePhase_ == 2)
-        {
-            sendLcdText("FBV Rocks!");
         }
         else if (presetNameValid_)
         {
@@ -388,6 +545,15 @@ private:
     {
         uint8_t frame[21] = {0xF0, 0x13, 0x10, 0x00, 0x10};
         memcpy(&frame[5], text, 16);
+        Serial1.write(frame, sizeof(frame));
+    }
+
+    static void writeLedState(uint8_t ledId, bool enabled)
+    {
+        const uint8_t frame[] = {
+            0xF0, 0x03, 0x04, ledId,
+            static_cast<uint8_t>(enabled ? 1 : 0)
+        };
         Serial1.write(frame, sizeof(frame));
     }
 
@@ -459,7 +625,15 @@ private:
             (uint32_t)(now - welcomeAtMs_) >= 3000)
         {
             welcomePhase_ = 0;
-            if (presetNameValid_)
+            if (mode_ == MODE_LOOPER)
+            {
+                sendLcdText("Looper");
+            }
+            else if (mode_ == MODE_DRUMMER)
+            {
+                sendLcdText("Drummer");
+            }
+            else if (presetNameValid_)
             {
                 renderPresetName();
             }
@@ -471,7 +645,7 @@ private:
             return;
         }
 
-        if (welcomePhase_ == 0 && presetNameValid_ &&
+        if (mode_ == MODE_TONEX && welcomePhase_ == 0 && presetNameValid_ &&
             strlen(presetName_) > 16 &&
             (uint32_t)(now - presetNameScrollMs_) >= 600)
         {
@@ -479,6 +653,228 @@ private:
             presetNameScrollIndex_ =
                 (presetNameScrollIndex_ + 1) % (strlen(presetName_) + 3);
             renderPresetName();
+        }
+    }
+
+    void setMode(Mode mode)
+    {
+        if (mode_ == mode)
+        {
+            return;
+        }
+
+        mode_ = mode;
+        welcomePhase_ = 0;
+        queueCurrentDisplay();
+
+        const char* name = mode_ == MODE_TONEX
+            ? "TONEX"
+            : mode_ == MODE_LOOPER ? "LOOPER" : "DRUMMER";
+        Serial.printf("[FBV] Mode: %s\n", name);
+    }
+
+    void queueModeLeds()
+    {
+        queueLedState(LED_CHANNEL_A, false);
+        queueLedState(LED_CHANNEL_B, false);
+        queueLedState(LED_CHANNEL_C, false);
+        queueLedState(LED_CHANNEL_D, false);
+        queueLedState(LED_REVERB, false);
+        queueLedState(LED_TREMOLO, false);
+        queueLedState(LED_MODULATION, false);
+        queueLedState(LED_DELAY, false);
+        queueLedState(LED_TAP_TEMPO, false);
+        queueLedState(LED_STOMP_1, false);
+        queueLedState(LED_STOMP_2, false);
+        queueLedState(LED_STOMP_3, false);
+        queueLedState(LED_PEDAL_1_GREEN, false);
+        queueLedState(LED_PEDAL_1_RED, false);
+
+        if (mode_ == MODE_TONEX)
+        {
+            fxLoopLedOn_ = false;
+            queueLedState(LED_FX_LOOP, false);
+            updatePresetSlotLeds();
+            queueLedState(LED_REVERB, reverbEnabled_);
+            queueLedState(LED_TREMOLO,
+                          modulationEnabled_ && modTypeKnown_ && modType_ == 1);
+            queueLedState(LED_MODULATION, modulationEnabled_);
+            queueLedState(LED_DELAY, delayEnabled_);
+            queueLedState(LED_STOMP_1, compressorEnabled_);
+            queueLedState(LED_STOMP_2, gateEnabled_);
+            queueVolumeWahLeds();
+            tapTempoLedOn_ = tempoKnown_;
+            tapTempoLedUpdatedAtMs_ = millis();
+            queueLedState(LED_TAP_TEMPO, tapTempoLedOn_);
+        }
+        else
+        {
+            queueLedState(LED_PEDAL_1_GREEN, false);
+            queueLedState(LED_PEDAL_1_RED, false);
+            tapTempoLedOn_ = false;
+            if (mode_ == MODE_LOOPER)
+            {
+                fxLoopLedOn_ = true;
+                queueLedState(LED_FX_LOOP, true);
+            }
+            else
+            {
+                fxLoopLedOn_ = true;
+                fxLoopLedUpdatedAtMs_ = millis();
+                queueLedState(LED_FX_LOOP, true);
+            }
+        }
+    }
+
+    void updatePresetSlotLeds()
+    {
+        const bool validSlot = mode_ == MODE_TONEX &&
+                               presetLocationKnown_ &&
+                               presetLocation_[2] >= '1' &&
+                               presetLocation_[2] <= '4';
+        queueLedState(LED_CHANNEL_A, validSlot && presetLocation_[2] == '1');
+        queueLedState(LED_CHANNEL_B, validSlot && presetLocation_[2] == '2');
+        queueLedState(LED_CHANNEL_C, validSlot && presetLocation_[2] == '3');
+        queueLedState(LED_CHANNEL_D, validSlot && presetLocation_[2] == '4');
+    }
+
+    void queueVolumeWahLeds()
+    {
+        queueLedState(LED_PEDAL_1_GREEN, !wahSelected_);
+        queueLedState(LED_PEDAL_1_RED, wahSelected_);
+    }
+
+    void setTempoBpm(float bpm)
+    {
+        if (bpm < 40.0f || bpm > 240.0f)
+        {
+            return;
+        }
+
+        tempoBpm_ = bpm;
+        tempoKnown_ = true;
+        if (mode_ == MODE_TONEX)
+        {
+            tapTempoLedOn_ = true;
+            tapTempoLedUpdatedAtMs_ = millis();
+            queueLedState(LED_TAP_TEMPO, true);
+        }
+    }
+
+    void updateModeLeds(uint32_t now)
+    {
+        if (mode_ == MODE_DRUMMER &&
+            (uint32_t)(now - fxLoopLedUpdatedAtMs_) >= 500)
+        {
+            fxLoopLedOn_ = !fxLoopLedOn_;
+            fxLoopLedUpdatedAtMs_ = now;
+            queueLedState(LED_FX_LOOP, fxLoopLedOn_);
+        }
+
+        if (mode_ == MODE_TONEX && tempoKnown_)
+        {
+            const uint32_t halfBeatMs =
+                static_cast<uint32_t>(30000.0f / tempoBpm_);
+            if ((uint32_t)(now - tapTempoLedUpdatedAtMs_) >= halfBeatMs)
+            {
+                tapTempoLedOn_ = !tapTempoLedOn_;
+                tapTempoLedUpdatedAtMs_ = now;
+                queueLedState(LED_TAP_TEMPO, tapTempoLedOn_);
+            }
+        }
+    }
+
+    void updateDebouncedSwitches(uint32_t now)
+    {
+        if (fxLoopDebouncePending_ &&
+            (uint32_t)(now - fxLoopRawChangedAtMs_) >= SWITCH_DEBOUNCE_MS)
+        {
+            fxLoopDebouncePending_ = false;
+            processFxLoopSwitch(fxLoopRawPressed_, now);
+        }
+
+        if (pedal1DebouncePending_ &&
+            (uint32_t)(now - pedal1RawChangedAtMs_) >= SWITCH_DEBOUNCE_MS)
+        {
+            pedal1DebouncePending_ = false;
+            processPedal1Switch(pedal1RawPressed_);
+        }
+
+        if (fxLoopPressed_ && mode_ != MODE_DRUMMER &&
+            (uint32_t)(now - fxLoopPressedAtMs_) >= FX_LOOP_LONG_PRESS_MS)
+        {
+            setMode(MODE_DRUMMER);
+        }
+    }
+
+    void processFxLoopSwitch(bool pressed, uint32_t now)
+    {
+        if (pressed == fxLoopPressed_)
+        {
+            return;
+        }
+
+        fxLoopPressed_ = pressed;
+        if (pressed)
+        {
+            fxLoopPressedAtMs_ = now;
+            return;
+        }
+
+        const uint32_t pressDuration = now - fxLoopPressedAtMs_;
+        if (mode_ == MODE_DRUMMER)
+        {
+            if (pressDuration < FX_LOOP_LONG_PRESS_MS)
+            {
+                setMode(MODE_TONEX);
+            }
+            return;
+        }
+
+        if (pressDuration >= FX_LOOP_LONG_PRESS_MS)
+        {
+            setMode(MODE_DRUMMER);
+        }
+        else
+        {
+            setMode(mode_ == MODE_TONEX ? MODE_LOOPER : MODE_TONEX);
+        }
+    }
+
+    void processPedal1Switch(bool pressed)
+    {
+        if (pressed == pedal1Pressed_)
+        {
+            return;
+        }
+
+        pedal1Pressed_ = pressed;
+        if (pressed && mode_ == MODE_TONEX)
+        {
+            wahSelected_ = !wahSelected_;
+            queueVolumeWahLeds();
+        }
+    }
+
+    void queueSwitchState(uint8_t switchId, bool pressed, uint32_t now)
+    {
+        if (switchId == LED_FX_LOOP)
+        {
+            if (pressed != fxLoopRawPressed_)
+            {
+                fxLoopRawPressed_ = pressed;
+                fxLoopRawChangedAtMs_ = now;
+                fxLoopDebouncePending_ = true;
+            }
+        }
+        else if (switchId == 0x43)
+        {
+            if (pressed != pedal1RawPressed_)
+            {
+                pedal1RawPressed_ = pressed;
+                pedal1RawChangedAtMs_ = now;
+                pedal1DebouncePending_ = true;
+            }
         }
     }
 
@@ -576,6 +972,7 @@ private:
             const uint8_t switchId = frame_[3];
             const uint8_t value = frame_[4];
             const char* name = switchName(switchId);
+            queueSwitchState(switchId, value != 0, millis());
 
             printHeader();
             if (name != nullptr)
@@ -717,5 +1114,30 @@ private:
     uint32_t refreshRxBytes_;
     char pendingPresetLocation_[3];
     uint8_t pendingLcdText_[16];
+    Mode mode_;
+    bool fxLoopRawPressed_;
+    bool fxLoopDebouncePending_;
+    uint32_t fxLoopRawChangedAtMs_;
+    bool fxLoopPressed_;
+    uint32_t fxLoopPressedAtMs_;
+    bool pedal1RawPressed_;
+    bool pedal1DebouncePending_;
+    uint32_t pedal1RawChangedAtMs_;
+    bool pedal1Pressed_;
+    bool wahSelected_;
+    bool fxLoopLedOn_;
+    uint32_t fxLoopLedUpdatedAtMs_;
+    bool compressorEnabled_;
+    bool gateEnabled_;
+    bool delayEnabled_;
+    bool modulationEnabled_;
+    bool reverbEnabled_;
+    bool modTypeKnown_;
+    uint8_t modType_;
+    bool tempoKnown_;
+    float tempoBpm_;
+    bool tapTempoLedOn_;
+    uint32_t tapTempoLedUpdatedAtMs_;
+    uint8_t pendingLedStates_[128];
     portMUX_TYPE displayTxMux_ = portMUX_INITIALIZER_UNLOCKED;
 };

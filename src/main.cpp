@@ -91,6 +91,7 @@ void sendControlChange(uint8_t channel, uint8_t cc, uint8_t value)
     MIDI.sendControlChange(cc, value, channel);
     bleStatusLed.flash();
     updatePresetFromControlChange(cc, value);
+    fbvMki.onToneXControlChange(cc, value);
 }
 
 void sendProgramChange(uint8_t channel, uint8_t program)
@@ -117,6 +118,7 @@ void onControlChange(byte channel, byte cc, byte value)
 {
     bleStatusLed.flash();
     updatePresetFromControlChange(cc, value);
+    fbvMki.onToneXControlChange(cc, value);
     midiConsole.onControlChange(channel, cc, value);
 }
 
