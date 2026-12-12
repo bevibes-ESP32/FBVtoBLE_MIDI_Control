@@ -90,15 +90,43 @@ void sendControlChange(uint8_t channel, uint8_t cc, uint8_t value)
 {
     MIDI.sendControlChange(cc, value, channel);
     bleStatusLed.flash();
-    updatePresetFromControlChange(cc, value);
-    fbvMki.onToneXControlChange(cc, value);
+    if (channel == 1)
+    {
+        updatePresetFromControlChange(cc, value);
+        fbvMki.onToneXControlChange(cc, value, true);
+    }
 }
 
 void sendProgramChange(uint8_t channel, uint8_t program)
 {
     MIDI.sendProgramChange(program, channel);
     bleStatusLed.flash();
-    updatePresetDisplay(program);
+    if (channel == 1)
+    {
+        updatePresetDisplay(program);
+    }
+}
+
+void logFbvControlChange(uint8_t channel, uint8_t cc, uint8_t value);
+void logFbvProgramChange(uint8_t channel, uint8_t program);
+
+void sendFbvControlChange(uint8_t channel, uint8_t cc, uint8_t value)
+{
+    MIDI.sendControlChange(cc, value, channel);
+    bleStatusLed.flash();
+    logFbvControlChange(channel, cc, value);
+    if (channel == 1)
+    {
+        updatePresetFromControlChange(cc, value);
+        fbvMki.onToneXControlChange(cc, value, false);
+    }
+}
+
+void sendFbvProgramChange(uint8_t channel, uint8_t program)
+{
+    MIDI.sendProgramChange(program, channel);
+    bleStatusLed.flash();
+    logFbvProgramChange(channel, program);
 }
 
 void startFbvDisplayTest()
@@ -114,11 +142,24 @@ void startFbvRefresh()
 midi_console::Console midiConsole(
     sendControlChange, sendProgramChange, startFbvDisplayTest, startFbvRefresh);
 
+void logFbvControlChange(uint8_t channel, uint8_t cc, uint8_t value)
+{
+    midiConsole.onFbvControlChange(channel, cc, value);
+}
+
+void logFbvProgramChange(uint8_t channel, uint8_t program)
+{
+    midiConsole.onFbvProgramChange(channel, program);
+}
+
 void onControlChange(byte channel, byte cc, byte value)
 {
     bleStatusLed.flash();
-    updatePresetFromControlChange(cc, value);
-    fbvMki.onToneXControlChange(cc, value);
+    if (channel == 1)
+    {
+        updatePresetFromControlChange(cc, value);
+        fbvMki.onToneXControlChange(cc, value, true);
+    }
     midiConsole.onControlChange(channel, cc, value);
 }
 
@@ -126,7 +167,10 @@ void onProgramChange(byte channel, byte program)
 {
     bleStatusLed.flash();
     midiConsole.onProgramChange(channel, program);
-    updatePresetDisplay(program);
+    if (channel == 1)
+    {
+        updatePresetDisplay(program);
+    }
 }
 
 void onSystemExclusive(byte* data, unsigned size)
@@ -216,6 +260,7 @@ void setup()
 {
     Serial.begin(115200);
     bleStatusLed.begin();
+    fbvMki.setMidiSenders(sendFbvControlChange, sendFbvProgramChange);
     fbvMki.begin();
 
     BLEMIDI.setHandleConnected(onBleConnected);

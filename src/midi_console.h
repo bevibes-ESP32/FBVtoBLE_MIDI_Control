@@ -231,30 +231,24 @@ public:
         }
     }
 
-    void onControlChange(uint8_t, uint8_t cc, uint8_t value)
+    void onControlChange(uint8_t channel, uint8_t cc, uint8_t value)
     {
-        char valueText[32];
-        const ControlSpec* spec = findByCc(cc);
-        printMidiPrefix("[Rx]", cc);
-        if (spec == nullptr)
-        {
-            Serial.printf(" CC %u %u \"UNMAPPED\" \"%u\"\n", cc, value, value);
-            Serial.print("\033[0m");
-            return;
-        }
-
-        formatValue(*spec, value, valueText, sizeof(valueText));
-        char nameText[32];
-        const char* name = formatName(*spec, value, nameText, sizeof(nameText));
-        Serial.printf(" CC %u %u \"%s\" \"%s\"\n", cc, value, name, valueText);
-        Serial.print("\033[0m");
+        printControlChange("[Rx]", channel, cc, value);
     }
 
-    void onProgramChange(uint8_t, uint8_t program)
+    void onFbvControlChange(uint8_t channel, uint8_t cc, uint8_t value)
     {
-        printMidiPrefix("[Rx]", 0);
-        Serial.printf(" PC %u preset %u\n", program, program + 1);
-        Serial.print("\033[0m");
+        printControlChange("[Tx]", channel, cc, value);
+    }
+
+    void onProgramChange(uint8_t channel, uint8_t program)
+    {
+        printProgramChange("[Rx]", channel, program);
+    }
+
+    void onFbvProgramChange(uint8_t channel, uint8_t program)
+    {
+        printProgramChange("[Tx]", channel, program);
     }
 
     void onSystemExclusive(const uint8_t* data, unsigned size)
@@ -335,6 +329,47 @@ public:
     }
 
 private:
+    static void printControlChange(const char* direction, uint8_t channel,
+                                   uint8_t cc, uint8_t value)
+    {
+        char valueText[32];
+        const ControlSpec* spec = (channel == 1) ? findByCc(cc) : nullptr;
+        printMidiPrefix(direction, (channel == 1) ? cc : 0);
+        if (channel != 1)
+        {
+            Serial.printf(" CH %u", channel);
+        }
+        if (spec == nullptr)
+        {
+            const char* name = (channel == 1) ? "UNMAPPED" : "MIDI CC";
+            Serial.printf(" CC %u %u \"%s\" \"%u\"\n", cc, value, name, value);
+            Serial.print("\033[0m");
+            return;
+        }
+
+        formatValue(*spec, value, valueText, sizeof(valueText));
+        char nameText[32];
+        const char* name = formatName(*spec, value, nameText, sizeof(nameText));
+        Serial.printf(" CC %u %u \"%s\" \"%s\"\n", cc, value, name, valueText);
+        Serial.print("\033[0m");
+    }
+
+    static void printProgramChange(const char* direction, uint8_t channel,
+                                   uint8_t program)
+    {
+        printMidiPrefix(direction, 0);
+        if (channel != 1)
+        {
+            Serial.printf(" CH %u", channel);
+            Serial.printf(" PC %u\n", program);
+        }
+        else
+        {
+            Serial.printf(" PC %u preset %u\n", program, program + 1);
+        }
+        Serial.print("\033[0m");
+    }
+
     void finishLine()
     {
         if (discardingLine_)

@@ -28,7 +28,7 @@ FBVREFRESH
 help params
 ```
 
-`PC` values are zero-based; `preset` values are one-based and send Program Change. `preset slot 2` selects slot 2 in the currently selected bank through CC 105. `bank +`/`bank -` change banks. Short effect aliases accept `on`/`off`/`toggle` (for example `delay off` or `comp toggle`); `mod pre` and `mod post` select modulation position. Other parameter aliases use ToneXController units and are range-checked. `[Tx]` and `[Rx]` are colored by direction; effect messages also use distinct ANSI colors (delay orange, gate yellow, compressor violet, EQ green, modulation cyan, reverb blue). ANSI colors are intended for the PlatformIO serial monitor.
+`PC` values are zero-based; `preset` values are one-based and send Program Change. `preset slot 2` selects slot 2 in the currently selected bank through CC 105. `bank +`/`bank -` change banks. Short effect aliases accept `on`/`off`/`toggle` (for example `delay off` or `comp toggle`); `mod pre` and `mod post` select modulation position. Other parameter aliases use ToneXController units and are range-checked. `[Tx]` and `[Rx]` are colored by direction; effect messages also use distinct ANSI colors (delay orange, gate yellow, compressor violet, EQ green, modulation cyan, reverb blue). Messages sent by FBV actions and MIDI messages received by the controller are shown using the same format; non-default channels are identified with `CH <n>`. ANSI colors are intended for the PlatformIO serial monitor.
 
 Use `FBVREFRESH` to manually repeat the FBV initialization and restore the
 cached display. Automatic refresh and retry behavior is described in the FBV
@@ -93,8 +93,10 @@ LCD writes use the fixed 16-character payload framing used by the tested
 retransmits the current LCD window without restarting the scroll. The
 RS-485 display updates are coalesced and sent from the main loop after 10 ms
 without received bus traffic, to reduce collisions on the half-duplex link.
-The first three display characters show `bank-patch` for five banks of four
-presets. Zero-based Program Change values 0..19 map from `1-1` through `5-4`;
+The preset display uses the FBV Test sequence: four segment writes (`0x09`–
+`0x0C`) followed by the four-character `0x08` frame, with a leading blank.
+The three visible characters show `bank-patch` for five banks of four presets.
+Zero-based Program Change values 0..19 map from `1-1` through `5-4`;
 out-of-range values show `?-?`. Program Change is authoritative for the slot,
 because the preset metadata SysEx index can identify a preset independently
 from its selected slot.
@@ -129,10 +131,9 @@ CC 75 127
 CC 75 0
 ```
 
-The pedal 1 switch (event ID `0x43`) toggles Volume/Wah indication: green for
-Volume (default), red for Wah. Mode switching and these LED/display updates do
-not yet route the other FBV switches to SooperLooper or Drummer; those MIDI
-mappings remain in phase 3.
+The pedal 1 switch (event ID `0x43`) toggles Volume/Wah: green for Volume
+(default), red for Wah. A preset change returns the pedal to Volume. The
+phase 3 switch and expression mappings are described below.
 
 The `F0 [LEN] [CMD] [DATA...]` frame reader accumulates complete frames and
 restarts automatically after an invalid length or buffer overflow. Switch
@@ -144,6 +145,74 @@ Decoded FBV events are printed with the magenta `[FBV]` console header. A
 pedal position is printed initially and when it changes by at least two
 counts, avoiding repeated identical readings. RS-485 link-loss detection
 requires a confirmed periodic heartbeat and is not currently enabled.
+
+### Phase 3 switch and expression routing
+
+The FX Loop switch selects ToneX (MIDI channel 1), SooperLooper (channel 2),
+or Drummer (channel 10). The BLE MIDI peripheral sends channelized messages
+to every connected central; each target must listen on its assigned channel.
+
+Expression positions are clamped to 102 and linearly mapped to MIDI `0..127`.
+Continuous CC output is limited to one message per 10 ms, keeping the latest
+pedal position if updates arrive faster.
+
+In ToneX mode:
+
+- A–D select slots in the current bank with CC 105 values `2..5`; Bank Down/Up
+  send CC 105 values `0/1`.
+- Stomp 1, Stomp 2, Reverb, Modulation, and Delay toggle Compressor, Noise
+  Gate, Reverb, Modulation, and Delay with CC 18, 14, 75, 32, and 2. Tap sends
+  CC 10.
+- Moving Expression while holding A–D before the 2-second long-press threshold
+  edits the Noise Gate threshold (CC 15). At the heel, the gate is switched off;
+  any non-zero position turns it on and adjusts the threshold. A hold longer
+  than 2 seconds arms preset Gain (CC 102); release the switch, then move
+  Expression within the following 2 seconds to start editing.
+- For Stomp 1, Reverb, Modulation, and Delay, moving Expression before the
+  long-press threshold edits Compressor gain (CC 20) or the selected effect's
+  time/rate. A hold longer than 2 seconds arms Compressor
+  threshold (CC 19) or the selected effect's Mix (Delay CC 8/95, Modulation
+  CC 37/42/46/51/56, Reverb CC 62/66/70/74/79/83); release the switch, then
+  move Expression within 2 seconds to start editing.
+- Effect type selector CCs are normalized across MIDI values `0..127`; the
+  selected option is the nearest index in its range. Delay CC 3 index `0/1`
+  selects Digital/Tape (time CC 5/92, mix CC 8/95); Modulation CC 33 indices
+  `0..4` select Chorus/Tremolo/Phaser/Flanger/Rotary (time CCs
+  `35/39/44/48/53`, mix CCs `37/42/46/51/56`); Reverb CC 85 indices `0..5`
+  select Spring 1/Spring 2/Spring 3/Spring 4/Room/Plate (time CCs
+  `59/63/67/80/71/76`, mix CCs `62/66/70/83/74/79`).
+- While a long-press edit is active for Delay, Modulation, or Reverb, Bank
+  Down/Up steps to the previous/next effect type and wraps at either end. The
+  selected type is sent through its selector CC and shown on the LCD; A–D and
+  the other switches keep their normal functions.
+- Toggling Gate, Compressor, Delay, Modulation, or Reverb with its FBV switch
+  shows its type (where applicable) and ON/OFF state on the LCD for 2 seconds,
+  then restores the preset name.
+- During long-press mode, the switch LED repeats a two-flash sequence. If
+  Expression does not move within 2 seconds of activation, editing is cancelled.
+  Any active edit ends after 2 seconds without pedal movement.
+- The LCD shows the edited parameter name and value; 2 seconds after the last
+  pedal movement, it returns to the preset name. The selected switch LED returns
+  to its normal state when editing ends.
+- Expression controls Volume (CC 103) from zero at the heel to the active
+  preset's volume at the toe. In Wah mode, it ranges from the preset volume at
+  the heel to preset volume +2 ToneX units at the toe (capped at MIDI 127).
+  After a preset change, Volume is selected and its green LED is restored.
+
+In SooperLooper mode, A–D control tracks 1–4 with Program Changes `0..3`
+(Record/Overdub); holding A–D while moving Expression adjusts the corresponding
+track's wet level with CC 1–4. Stomp 1, Modulation, Delay, and Reverb pause
+tracks 1–4; a 3-second hold clears the corresponding track with Undo All.
+Bank Down/Up undo/redo across all tracks. Tap sends alternating CC 10 values
+to trigger SooperLooper tap tempo; a 3-second hold toggles the sync source
+with CC 15. Load [`fbv_to_sooperlooper.slb`](./fbv_to_sooperlooper.slb) in
+SooperLooper's MIDI Bindings window or pass it to the engine with `-m`.
+SooperLooper binding-file channel numbers are zero-based, so `1` means MIDI
+channel 2.
+
+In Drummer mode, Bank Down/Up, A–D, Stomp 1–3, Reverb, Tremolo, Modulation,
+Delay, and Tap send CC 1–14 respectively on press (`127`) and release (`0`).
+Expression and Wah send CC 15 and 16 on channel 10.
 
 # Todo List — FBV to BLE MIDI Control
 
@@ -182,16 +251,16 @@ requires a confirmed periodic heartbeat and is not currently enabled.
 ## 3. MIDI handling and multi-target routing
 - [x] **Implement the three-mode state machine on the FX Loop switch**
   - Start in ToneX; short press toggles ToneX/Looper, a 3-second hold enters Drummer, and a short press in Drummer returns to ToneX. The FX Loop LED indicates each mode.
-- [ ] **Handle single press, long press, and press + expression pedal for every switch in every mode**
-  - Detect combined switch and expression-pedal value/movement without conflicting with long-press detection
-- [ ] **Mode 1 (startup, FX Loop LED off, MIDI channel 1): control TonexOneController**
-  - Route switch gestures (single, long, + expression) and pedals to MIDI channel 1
-- [ ] **Mode 2 (FX Loop LED solid, MIDI channel 2): control the looper (SooperLooper)**
-  - Route switch gestures (single, long, + expression) and pedals to MIDI channel 2
-- [ ] **Mode 3 (FX Loop LED blinking, MIDI channel 10): control the drummer**
-  - Route switch gestures (single, long, + expression) and pedals to MIDI channel 10
-- [ ] **Add response curves and min/max ranges for the pedals**
-  - Example: master volume on Expression, filter/mix/parameter on Wah depending on the active mode
+- [x] **Handle single press, long press, and press + expression for the mapped switches**
+  - Debounce switches; ToneX parameter edits arm after 2 seconds, while FX Loop and Looper long actions retain their 3-second threshold; require pedal movement within 2 seconds after arming
+- [x] **Mode 1 (startup, FX Loop LED off, MIDI channel 1): control TonexOneController**
+  - Route ToneX preset/effect switches, parameter gestures, and volume expression
+- [x] **Mode 2 (FX Loop LED solid, MIDI channel 2): control the looper (SooperLooper)**
+  - Route four tracks, pause/clear, undo/redo, tempo, sync, and track-volume expression; provide SooperLooper bindings
+- [x] **Mode 3 (FX Loop LED blinking, MIDI channel 10): control the drummer**
+  - Map the 14 switches to CC 1–14, with Expression/Wah on CC 15/16
+- [x] **Add response curves and min/max ranges for the pedals**
+  - Linear `0..102` to MIDI `0..127`, with preset-relative ToneX volume and type-specific effect parameters
 
 ## 4. BLE MIDI connectivity (Raspberry Pi 4 and multiple links)
 - [ ] **Establish and manage the BLE MIDI connection to the Raspberry Pi 4**

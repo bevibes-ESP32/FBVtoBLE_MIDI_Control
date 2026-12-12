@@ -1,0 +1,36 @@
+# FBVtoBLE SooperLooper bindings.
+# MIDI channels in this file are zero-based: 1 is MIDI channel 2.
+# The FBV firmware sends PC 0-3 for Record/Overdub on tracks 1-4.
+# PC 4-7 pauses those tracks; PC 8-11 clears them with Undo All.
+# PC 12-13 undo/redo across all four tracks.
+
+1 pc 0 hit record_or_overdub 0
+1 pc 1 hit record_or_overdub 1
+1 pc 2 hit record_or_overdub 2
+1 pc 3 hit record_or_overdub 3
+
+1 pc 4 hit pause 0
+1 pc 5 hit pause 1
+1 pc 6 hit pause 2
+1 pc 7 hit pause 3
+
+1 pc 8 hit undo_all 0
+1 pc 9 hit undo_all 1
+1 pc 10 hit undo_all 2
+1 pc 11 hit undo_all 3
+
+1 pc 12 hit undo 0
+1 pc 12 hit undo 1
+1 pc 12 hit undo 2
+1 pc 12 hit undo 3
+1 pc 13 hit redo 0
+1 pc 13 hit redo 1
+1 pc 13 hit redo 2
+1 pc 13 hit redo 3
+
+1 cc 1 set wet 0 0.0 1.0 gain
+1 cc 2 set wet 1 0.0 1.0 gain
+1 cc 3 set wet 2 0.0 1.0 gain
+1 cc 4 set wet 3 0.0 1.0 gain
+1 cc 10 set tap_tempo 0 0.0 1.0
+1 cc 15 set sync_source 0 -3.0 1.0

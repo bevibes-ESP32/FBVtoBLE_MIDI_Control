@@ -30,7 +30,7 @@
 | Stop bits | 1 |
 | Bus | RS-485 half-duplex |
 | Connector | RJ45 |
-| Direction control | Enable the transceiver for transmission only |
+| Direction control | The tested MAX3485 module uses automatic direction control; no ESP32 DE/RE GPIO |
 
 ### RJ45 wiring — MkI reference
 
@@ -47,7 +47,9 @@
 - Use the **Blue / Blue-White** and **Orange / Orange-White** pairs according to the power wiring of your equipment.
 
 > [!NOTE]
-> On certain MkI units that are sensitive to differential-bus voltage levels, pin 3 may need to remain disconnected.
+> The tested Shortboard MkI setup was reliable with RJ45 pin 3 (green/white)
+> disconnected from line A; pin 7 (brown/white) remains connected to A. This
+> is a community hardware observation, not an official Line 6 requirement.
 
 ### Ground
 
@@ -56,11 +58,15 @@ Connect the pedalboard ground to the common ground of the RS-485 transceiver and
 ### Transmission/reception mode control
 
 ```text
-Transmission: DE = HIGH
-Reception:    DE = LOW
+Auto-direction transceiver: no GPIO control
 ```
 
-Example compatible transceivers:
+The FBV Test and FBVtoBLE setups use a MAX3485 module with automatic TX/RX
+direction control. A MAX3485 board without auto-direction circuitry requires
+DE/RE to be handled by the host; the firmware does not configure a direction
+GPIO.
+
+Example transceivers:
 
 - `MAX3485`
 - `MAX485`
@@ -94,18 +100,19 @@ LEN = 1 CMD byte + number of DATA bytes
 ### Example
 
 ```text
-F0 05 08 20 31 32 33
+F0 02 09 20
 ```
 
 | Byte | Value | Meaning |
 |---|---:|---|
 | 0 | `F0` | Header |
-| 1 | `05` | 5 bytes follow |
-| 2 | `08` | Command |
-| 3 | `20` | Offset |
-| 4 | `31` | ASCII `1` |
-| 5 | `32` | ASCII `2` |
-| 6 | `33` | ASCII `3` |
+| 1 | `02` | 2 bytes follow |
+| 2 | `09` | Segment 1 address |
+| 3 | `20` | ASCII space |
+
+The short-display section below documents the multi-frame sequence validated
+with the FBV Test sketch. Other community implementations describe a
+single-frame three-character form; that variant is not used by FBVtoBLE.
 
 ---
 
@@ -113,7 +120,7 @@ F0 05 08 20 31 32 33
 
 | Element | Direction | Identifier / Address | Notes |
 |---|---|---|---|
-| Three digits — bank/preset | MCU → FBV | `CMD = 0x08`<br>`Offset = 0x20` | 3 ASCII bytes |
+| Short display — bank/preset | MCU → FBV | `CMD = 0x08` | Four segment writes (`0x09`–`0x0C`) followed by four ASCII bytes |
 | LCD line | MCU → FBV | `CMD = 0x10`<br>`Offset = 0x00`<br>`Text length = 0x10` | 16 ASCII characters |
 | LED on/off | MCU → FBV | `CMD = 0x04` | LED ID and state (`0x00` off, `0x01` on) |
 | LED color | MCU → FBV | `CMD = 0x05` | LED ID and color code |
@@ -126,19 +133,20 @@ F0 05 08 20 31 32 33
 
 ## 4. Hexadecimal frames
 
-### Displaying three digits: `123`
+### Displaying the short display: ` 123`
 
 ```text
+F0 02 09 20
+F0 02 0A 31
+F0 02 0B 32
+F0 02 0C 33
 F0 05 08 20 31 32 33
 ```
 
-| Bytes | Description |
-|---|---|
-| `F0` | Frame start |
-| `05` | Number of following bytes |
-| `08` | Digit-display command |
-| `20` | Display-zone offset |
-| `31 32 33` | ASCII values for `1`, `2`, `3` |
+The FBV Test sequence first writes the four character positions addressed by
+segment IDs `0x09`–`0x0C`, then sends the combined `0x08` frame. The first
+character is a leading space; the remaining three characters are shown in the
+bank/preset display. For example, `1-1` is sent as ` 1-1`.
 
 ---
 
@@ -200,9 +208,11 @@ Turn off: F0 03 04 [LED_ID] 00
 
 | LED | ID |
 |---|---:|
+| Bank Down / Bank Up | `0x00` / `0x10` |
 | FX Loop | `0x02` |
 | Stomp 1 / 2 / 3 | `0x12` / `0x22` / `0x32` |
 | Channel A / B / C / D | `0x20` / `0x30` / `0x40` / `0x50` |
+| Favorite / Amp 1 / Amp 2 | `0x60` / `0x01` / `0x11` |
 | Reverb / Tremolo / Modulation / Delay | `0x21` / `0x31` / `0x41` / `0x51` |
 | Tap Tempo | `0x61` |
 | Pedal 1 Volume (green) / Wah (red) | `0x03` / `0x13` |
@@ -329,19 +339,31 @@ Complete range:
 #include <Arduino.h>
 #include <string.h>
 
+void fbvSendShortDisplay(Stream& serial, const char text[4])
+{
+    static const uint8_t segmentIds[] = {0x09, 0x0A, 0x0B, 0x0C};
+    for (size_t i = 0; i < sizeof(segmentIds); ++i)
+    {
+        const uint8_t segmentFrame[] = {
+            0xF0, 0x02, segmentIds[i], static_cast<uint8_t>(text[i])
+        };
+        serial.write(segmentFrame, sizeof(segmentFrame));
+    }
+
+    const uint8_t frame[] = {
+        0xF0, 0x05, 0x08,
+        static_cast<uint8_t>(text[0]),
+        static_cast<uint8_t>(text[1]),
+        static_cast<uint8_t>(text[2]),
+        static_cast<uint8_t>(text[3])
+    };
+    serial.write(frame, sizeof(frame));
+}
+
 void fbvSendDigits(Stream& serial, const char digits[3])
 {
-    uint8_t frame[7] = {
-        0xF0,
-        0x05,
-        0x08,
-        0x20,
-        static_cast<uint8_t>(digits[0]),
-        static_cast<uint8_t>(digits[1]),
-        static_cast<uint8_t>(digits[2])
-    };
-
-    serial.write(frame, sizeof(frame));
+    const char text[4] = {' ', digits[0], digits[1], digits[2]};
+    fbvSendShortDisplay(serial, text);
 }
 
 void fbvSendLcdText(Stream& serial, const char* text)
@@ -366,13 +388,17 @@ void fbvSendLcdText(Stream& serial, const char* text)
 ### Usage
 
 ```cpp
-fbvSendDigits(Serial, "123");
-fbvSendLcdText(Serial, "HELLO WORLD");
+fbvSendDigits(Serial1, "123");
+fbvSendLcdText(Serial1, "HELLO WORLD");
 ```
 
-This function sends the frame:
+`fbvSendDigits` sends four segment-addressed frames followed by:
 
 ```text
+F0 02 09 20
+F0 02 0A 31
+F0 02 0B 32
+F0 02 0C 33
 F0 05 08 20 31 32 33
 ```
 
@@ -381,10 +407,10 @@ exactly 16 text bytes. The `0x10` byte after the offset is the LCD text length.
 
 ### Constraints
 
-- The array must contain exactly three characters.
+- `text` must contain exactly four characters; `digits` must contain exactly three.
 - The characters must be within the ASCII range supported by the pedalboard.
-- Before transmission, enable the RS-485 transceiver output.
-- Immediately after transmission, return the transceiver to reception mode.
+- Use an auto-direction RS-485 transceiver as in the tested setup, or ensure
+  that a manual DE/RE control is driven correctly by the host.
 
 ---
 
@@ -392,7 +418,7 @@ exactly 16 text bytes. The `0x10` byte after the offset is the LCD text length.
 
 | Project | Description |
 |---|---|
-| [kempline/open_fbv](https://github.com/kempline/open_fbv) | Python scripts, including `fbv_tester.py`, tested on a Shortboard MkI |
+| [kempline/open_fbv](https://github.com/kempline/open_fbv) | Python scripts including `open_fbv_tester.py`; its README lists MkII/FBV3 models as tested and notes a MkI wiring caveat |
 | [JanosGit/FBV3Bridge](https://github.com/JanosGit/FBV3Bridge) | C++ implementation of `0xF0` frames, LCD display, and LEDs |
 | [rasmartins/fbv2kpa](https://github.com/rasmartins/fbv2kpa) | RJ45/RS-485 wiring and protocol handling |
 
